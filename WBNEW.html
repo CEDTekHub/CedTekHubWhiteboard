@@ -1,0 +1,1698 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Smart Interactive Whiteboard</title>
+    <!-- Tailwind CSS for Styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome for Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- PDF.js for Native In-App PDF Rendering -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <!-- QRCode.js for QR Generation -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <style>
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+            background-color: #0f172a; touch-action: none; 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        #canvas-container {
+            position: absolute; top: 0; left: 72px; width: calc(100% - 72px); height: 100%;
+            overflow: hidden; background-color: #fafaf9; cursor: crosshair;
+            box-shadow: inset 0 0 30px rgba(0,0,0,0.1); transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        #board-scaler {
+            transform-origin: 0 0; width: 100%; height: 100%; position: absolute; top: 0; left: 0;
+            transition: transform 0.1s ease-out;
+        }
+
+        canvas { display: block; position: absolute; top: 0; left: 0; z-index: 10; }
+
+        /* -------------------------------------- */
+        /* Premium Dockable Toolbar System        */
+        /* -------------------------------------- */
+        .toolbar {
+            position: absolute; background: linear-gradient(180deg, rgba(15, 23, 42, 0.85) 0%, rgba(30, 41, 59, 0.95) 100%);
+            backdrop-filter: blur(25px); -webkit-backdrop-filter: blur(25px);
+            border: 1px solid rgba(255,255,255,0.08); display: flex; z-index: 50;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.4); transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .toolbar::-webkit-scrollbar { display: none; }
+
+        .toolbar.dock-left { top:0; left:0; width:72px; height:100%; flex-direction:column; align-items:center; padding: 1.5rem 0; overflow-y:auto; overflow-x:hidden; }
+        .toolbar.dock-right { top:0; right:0; left:auto; width:72px; height:100%; flex-direction:column; align-items:center; padding: 1.5rem 0; overflow-y:auto; overflow-x:hidden; }
+        .toolbar.dock-top { top:0; left:0; width:100%; height:72px; flex-direction:row; align-items:center; padding: 0 1.5rem; overflow-x:auto; overflow-y:hidden; }
+        .toolbar.dock-bottom { bottom:0; top:auto; left:0; width:100%; height:72px; flex-direction:row; align-items:center; padding: 0 1.5rem; overflow-x:auto; overflow-y:hidden; }
+
+        .tool-btn {
+            width: 48px; height: 48px; flex-shrink: 0; border-radius: 14px; color: #94a3b8;
+            display: flex; justify-content: center; align-items: center; font-size: 1.25rem;
+            transition: all 0.25s cubic-bezier(0.34, 1.56, 0.64, 1); position: relative;
+            background: linear-gradient(145deg, rgba(255,255,255,0.06), rgba(255,255,255,0.01));
+            border: 1px solid rgba(255,255,255,0.05); box-shadow: 0 4px 10px rgba(0,0,0,0.15), inset 0 1px 1px rgba(255,255,255,0.1); overflow: hidden;
+        }
+
+        .tool-btn::after {
+            content: ''; position: absolute; top: 0; left: -100%; width: 50%; height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent);
+            transform: skewX(-20deg); transition: 0s;
+        }
+
+        .tool-btn:hover { 
+            background: linear-gradient(145deg, rgba(255,255,255,0.15), rgba(255,255,255,0.05)); color: #ffffff;
+            border: 1px solid rgba(255,255,255,0.2); box-shadow: 0 8px 20px rgba(0,0,0,0.3), 0 0 15px rgba(59, 130, 246, 0.4), inset 0 1px 2px rgba(255,255,255,0.3);
+            transform: translateY(-4px) scale(1.05); z-index: 2;
+        }
+        
+        .tool-btn:hover::after { left: 200%; transition: 0.6s ease-in-out; }
+        
+        .tool-btn.active { 
+            background: linear-gradient(135deg, #3b82f6, #6366f1); color: white; border: 1px solid #818cf8;
+            box-shadow: 0 8px 25px rgba(99, 102, 241, 0.6), inset 0 2px 4px rgba(255,255,255,0.4); transform: scale(0.95);
+        }
+
+        .toolbar.dock-left .tool-btn, .toolbar.dock-right .tool-btn { margin-bottom: 0.75rem; }
+        .toolbar.dock-top .tool-btn, .toolbar.dock-bottom .tool-btn { margin-right: 0.75rem; }
+        
+        .separator { background: rgba(255,255,255,0.1); border-radius: 99px; flex-shrink: 0; }
+        .toolbar.dock-left .separator, .toolbar.dock-right .separator { width: 36px; height: 2px; margin: 0.5rem 0 1.25rem 0; }
+        .toolbar.dock-top .separator, .toolbar.dock-bottom .separator { width: 2px; height: 36px; margin: 0 1.25rem 0 0.5rem; }
+
+        .tool-tooltip {
+            position: absolute; background: rgba(15, 23, 42, 0.95); backdrop-filter: blur(8px);
+            border: 1px solid rgba(255,255,255,0.1); color: white; padding: 6px 14px; border-radius: 8px;
+            font-size: 13px; font-weight: 600; opacity: 0; pointer-events: none; transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            white-space: nowrap; box-shadow: 0 8px 20px rgba(0,0,0,0.3); z-index: 100;
+        }
+        
+        .toolbar.dock-left .tool-tooltip { left: 65px; transform: translateX(-15px); } .toolbar.dock-left .tool-btn:hover .tool-tooltip { opacity: 1; transform: translateX(0); }
+        .toolbar.dock-right .tool-tooltip { right: 65px; transform: translateX(15px); } .toolbar.dock-right .tool-btn:hover .tool-tooltip { opacity: 1; transform: translateX(0); }
+        .toolbar.dock-top .tool-tooltip { top: 65px; transform: translateY(-15px); } .toolbar.dock-top .tool-btn:hover .tool-tooltip { opacity: 1; transform: translateY(0); }
+        .toolbar.dock-bottom .tool-tooltip { bottom: 65px; transform: translateY(15px); } .toolbar.dock-bottom .tool-btn:hover .tool-tooltip { opacity: 1; transform: translateY(0); }
+
+        /* -------------------------------------- */
+        /* Smart Interactable Elements            */
+        /* -------------------------------------- */
+        .interactable-element {
+            position: absolute; display: flex; z-index: 40; border: 2px solid transparent; border-radius: 8px;
+            touch-action: none; user-select: none; transition: border-color 0.2s, box-shadow 0.2s, background-color 0.2s;
+            cursor: grab;
+        }
+        .interactable-element:active { cursor: grabbing; }
+        .interactable-element:hover, .interactable-element.active {
+            border-color: #3b82f6; background-color: rgba(59, 130, 246, 0.05); box-shadow: 0 10px 30px rgba(59, 130, 246, 0.2); z-index: 1000 !important;
+        }
+        .element-content { width: 100%; height: 100%; position: relative; }
+        .element-content img, .element-content canvas { width: 100%; height: 100%; object-fit: fill; pointer-events: none; border-radius: 6px; }
+        
+        .element-controls {
+            position: absolute; top: -85px; left: 50%; transform: translateX(-50%); display: none; gap: 10px;
+            background: rgba(255,255,255,0.95); backdrop-filter: blur(10px); padding: 6px 12px; border-radius: 99px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.2); border: 1px solid rgba(0,0,0,0.05); z-index: 1010;
+        }
+        .interactable-element:hover .element-controls, .interactable-element.active .element-controls { display: flex; }
+        .element-controls button {
+            width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+            color: white; font-size: 14px; transition: transform 0.1s; cursor: pointer; border: none;
+        }
+        .element-controls button:active { transform: scale(0.9); }
+        .btn-dup { background: #3b82f6; } .btn-dup:hover { background: #2563eb; }
+        .btn-del { background: #ef4444; } .btn-del:hover { background: #dc2626; }
+        .btn-color { background: #10b981; } .btn-color:hover { background: #059669; }
+
+        .resize-handle {
+            position: absolute; bottom: -12px; right: -12px; width: 28px; height: 28px; background: #3b82f6;
+            border: 3px solid white; border-radius: 50%; display: none; align-items: center; justify-content: center;
+            cursor: se-resize; box-shadow: 0 2px 5px rgba(0,0,0,0.2); z-index: 1010;
+        }
+        .interactable-element:hover .resize-handle, .interactable-element.active .resize-handle { display: flex; }
+
+        .rotate-handle {
+            position: absolute; top: -36px; left: 50%; transform: translateX(-50%); width: 28px; height: 28px; background: #8b5cf6;
+            border: 3px solid white; border-radius: 50%; display: none; align-items: center; justify-content: center;
+            cursor: grab; box-shadow: 0 2px 5px rgba(0,0,0,0.2); z-index: 1010;
+        }
+        .interactable-element:hover .rotate-handle, .interactable-element.active .rotate-handle { display: flex; }
+        .rotate-handle:active { cursor: grabbing; }
+
+        #selection-marquee {
+            position: absolute; border: 2px dashed #3b82f6; background: rgba(59, 130, 246, 0.1);
+            pointer-events: none; z-index: 50; display: none;
+        }
+
+        /* -------------------------------------- */
+        /* Widgets & Popups                       */
+        /* -------------------------------------- */
+        .widget {
+            position: absolute; top: 100px; left: 100px; background: rgba(255, 255, 255, 0.85);
+            backdrop-filter: blur(25px) saturate(150%); -webkit-backdrop-filter: blur(25px) saturate(150%);
+            border-radius: 16px; box-shadow: 0 24px 48px rgba(0,0,0,0.2), inset 0 1px 0 rgba(255,255,255,1);
+            border: 1px solid rgba(255, 255, 255, 0.8); display: none; flex-direction: column; z-index: 100; min-width: 300px; overflow: hidden;
+        }
+
+        .widget-header { background: linear-gradient(90deg, rgba(248, 250, 252, 0.8), rgba(241, 245, 249, 0.8)); padding: 14px 18px; border-bottom: 1px solid rgba(226, 232, 240, 0.8); cursor: grab; display: flex; justify-content: space-between; align-items: center; font-weight: 700; color: #1e293b; user-select: none; }
+        .widget-header:active { cursor: grabbing; } .widget-content { padding: 18px; }
+
+        .settings-btn { background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px; font-weight: 600; color: #475569; transition: all 0.2s; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+        .settings-btn:hover { background: #e2e8f0; border-color: #94a3b8; transform: translateY(-2px); }
+        .settings-btn.active { background: #eff6ff; border-color: #3b82f6; color: #2563eb; box-shadow: 0 4px 10px rgba(59, 130, 246, 0.2); }
+        .color-swatch { width: 36px; height: 36px; border-radius: 50%; border: 2px solid rgba(0,0,0,0.1); cursor: pointer; transition: transform 0.2s; box-shadow: inset 0 2px 4px rgba(0,0,0,0.1); }
+        .color-swatch:hover { transform: scale(1.15); border-color: #3b82f6; }
+
+        #keyboard { display: none; background: rgba(241, 245, 249, 0.9); padding: 10px; border-radius: 12px; margin-top: 10px; border: 1px solid rgba(255,255,255,0.8); }
+        .key-row { display: flex; justify-content: center; margin-bottom: 6px; }
+        .key { background: white; border-radius: 6px; margin: 0 3px; padding: 10px 14px; cursor: pointer; user-select: none; box-shadow: 0 2px 4px rgba(0,0,0,0.1), 0 2px 0 #cbd5e1; font-weight: 600; color: #334155; transition: all 0.1s; }
+        .key:active { transform: translateY(2px); box-shadow: 0 0 2px rgba(0,0,0,0.1); }
+
+        .hidden-input { display: none; }
+        .picker-result { font-size: 2.2rem; font-weight: 800; text-align: center; margin: 1rem 0; color: #2563eb; min-height: 52px; text-shadow: 0 2px 10px rgba(37,99,235,0.2);}
+
+        /* Tab Buttons */
+        .tab-btn { flex: 1; padding: 8px; font-size: 13px; font-weight: bold; color: #64748b; background: #f8fafc; border: 1px solid #e2e8f0; cursor: pointer; transition: all 0.2s; }
+        .tab-btn:hover { background: #f1f5f9; }
+        .tab-btn.active { color: #2563eb; background: #eff6ff; border-bottom-color: transparent; }
+
+        /* Page Navigation & Thumbnails */
+        .page-nav { position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); background: rgba(15, 23, 42, 0.85); backdrop-filter: blur(20px); color: white; padding: 12px 24px; border-radius: 9999px; display: flex; align-items: center; gap: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.1); z-index: 80; transition: all 0.3s; }
+        .page-nav:hover { box-shadow: 0 15px 40px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.2); transform: translateX(-50%) translateY(-2px); }
+        .page-nav button { background: none; border: none; color: #cbd5e1; cursor: pointer; font-size: 1.25rem; transition: all 0.2s; padding: 4px; border-radius: 50%; }
+        .page-nav button:hover { color: #ffffff; background: rgba(255,255,255,0.1); transform: scale(1.1); }
+        
+        .thumbnail-panel { position: absolute; bottom: 90px; left: 50%; transform: translateX(-50%); background: rgba(255, 255, 255, 0.85); backdrop-filter: blur(20px); padding: 16px; border-radius: 16px; box-shadow: 0 20px 40px rgba(0,0,0,0.2); border: 1px solid rgba(255,255,255,0.6); display: none; gap: 16px; max-width: 80%; overflow-x: auto; z-index: 80; white-space: nowrap; }
+        .thumbnail { width: 140px; height: 90px; border: 3px solid transparent; border-radius: 10px; cursor: pointer; background-size: contain; background-repeat: no-repeat; background-position: center; background-color: #ffffff; display: inline-block; position: relative; box-shadow: 0 4px 10px rgba(0,0,0,0.05); transition: all 0.2s; }
+        .thumbnail:hover { transform: translateY(-3px); box-shadow: 0 8px 20px rgba(0,0,0,0.1); }
+        .thumbnail.active { border-color: #3b82f6; box-shadow: 0 8px 20px rgba(59, 130, 246, 0.3); }
+        .thumbnail-num { position: absolute; bottom: 4px; right: 6px; font-size: 11px; color: #1e293b; font-weight: 700; background: rgba(255,255,255,0.9); padding: 2px 6px; border-radius: 6px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+
+        /* Floating Zoom Controls */
+        .floating-zoom-controls {
+            position: absolute; bottom: 30px; right: 30px;
+            background: rgba(15, 23, 42, 0.85); backdrop-filter: blur(20px);
+            color: white; padding: 8px; border-radius: 9999px;
+            display: flex; flex-direction: column; gap: 8px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.15);
+            border: 1px solid rgba(255,255,255,0.1); z-index: 80;
+        }
+        .floating-zoom-controls button {
+            background: rgba(255,255,255,0.05); border: none; color: #cbd5e1;
+            width: 40px; height: 40px; border-radius: 50%; cursor: pointer;
+            transition: all 0.2s; display: flex; justify-content: center; align-items: center;
+        }
+        .floating-zoom-controls button:hover {
+            color: #ffffff; background: rgba(255,255,255,0.2); transform: scale(1.1);
+        }
+
+        /* Modals & Fullscreen */
+        #doc-viewer { transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
+        #doc-viewer:fullscreen { left: 0 !important; width: 100% !important; top: 0 !important; height: 100% !important; z-index: 9999 !important; }
+        #doc-viewer:-webkit-full-screen { left: 0 !important; width: 100% !important; top: 0 !important; height: 100% !important; z-index: 9999 !important; }
+        
+        .premium-modal { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) scale(0.95); background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(25px); border: 1px solid rgba(255,255,255,0.6); box-shadow: 0 25px 50px rgba(0,0,0,0.2); border-radius: 16px; padding: 24px; width: 360px; z-index: 10000; display: none; opacity: 0; transition: all 0.3s; }
+        .premium-modal.active { display: block; opacity: 1; transform: translate(-50%, -50%) scale(1); }
+        .modal-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(15, 23, 42, 0.6); backdrop-filter: blur(4px); z-index: 9999; display: none; }
+        .modal-overlay.active { display: block; }
+    </style>
+</head>
+<body>
+
+    <!-- Main Toolbar -->
+    <div class="toolbar dock-left" id="main-toolbar">
+        <button class="tool-btn active" id="btn-pen" onclick="setTool('pen')">
+            <i class="fas fa-pen"></i><span class="tool-tooltip">Pen</span>
+        </button>
+        <button class="tool-btn text-pink-400" id="btn-eraser" onclick="setTool('eraser')">
+            <i class="fas fa-eraser"></i><span class="tool-tooltip">Eraser</span>
+        </button>
+        <button class="tool-btn text-blue-300 shadow-[0_0_15px_rgba(59,130,246,0.3)]" id="btn-select" onclick="setTool('select')">
+            <i class="fas fa-hand-pointer"></i><span class="tool-tooltip">Select (Tap to Extract)</span>
+        </button>
+        <button class="tool-btn" id="btn-text" onclick="setTool('text')">
+            <i class="fas fa-font"></i><span class="tool-tooltip">Add Text</span>
+        </button>
+        <button class="tool-btn text-cyan-400" onclick="spawnWritingLines()">
+            <i class="fas fa-grip-lines"></i><span class="tool-tooltip">Floating Lines</span>
+        </button>
+        <div class="separator"></div>
+        
+        <!-- Utilities 1 -->
+        <button class="tool-btn text-pink-500" onclick="toggleWidget('stickersWidget')">
+            <i class="fas fa-smile"></i><span class="tool-tooltip">Stickers</span>
+        </button>
+        <button class="tool-btn text-indigo-400" onclick="document.getElementById('fontUpload').click()">
+            <i class="fas fa-file-signature"></i><span class="tool-tooltip">Upload Font</span>
+        </button>
+        <button class="tool-btn text-indigo-400" onclick="document.getElementById('mediaUpload').click()">
+            <i class="fas fa-photo-video"></i><span class="tool-tooltip">Media (Img/Vid/Aud)</span>
+        </button>
+        <button class="tool-btn text-blue-500" onclick="toggleWidget('qrWidget')">
+            <i class="fas fa-qrcode"></i><span class="tool-tooltip">QR Code Gen</span>
+        </button>
+
+        <div class="separator"></div>
+        <!-- Utilities 2 -->
+        <button class="tool-btn text-yellow-500" onclick="toggleWidget('calendarWidget')">
+            <i class="fas fa-calendar-alt"></i><span class="tool-tooltip">Calendar</span>
+        </button>
+        <button class="tool-btn text-red-500" onclick="toggleWidget('diceWidget')">
+            <i class="fas fa-dice"></i><span class="tool-tooltip">Dice</span>
+        </button>
+        <button class="tool-btn text-orange-400" onclick="toggleWidget('timerWidget')">
+            <i class="fas fa-stopwatch"></i><span class="tool-tooltip">Timers</span>
+        </button>
+        <button class="tool-btn text-orange-400" onclick="toggleWidget('translateWidget')">
+            <i class="fas fa-language"></i><span class="tool-tooltip">Translator</span>
+        </button>
+
+        <div class="separator"></div>
+        <!-- Utilities 3 -->
+        <button class="tool-btn text-green-500" onclick="toggleWidget('groupWidget')">
+            <i class="fas fa-users"></i><span class="tool-tooltip">Group Maker</span>
+        </button>
+        <button class="tool-btn text-purple-500" onclick="toggleWidget('pollWidget')">
+            <i class="fas fa-chart-bar"></i><span class="tool-tooltip">Poll</span>
+        </button>
+        <button class="tool-btn text-orange-400" onclick="toggleWidget('pickerWidget')">
+            <i class="fas fa-random"></i><span class="tool-tooltip">Name Picker</span>
+        </button>
+        
+        <div class="separator"></div>
+        <!-- System Triggers -->
+        <button class="tool-btn text-red-400 hover:text-red-300" onclick="clearCanvas()">
+            <i class="fas fa-trash-alt"></i><span class="tool-tooltip">Clear Board</span>
+        </button>
+        <button class="tool-btn text-green-400 hover:text-green-300" onclick="saveLecture()">
+            <i class="fas fa-save"></i><span class="tool-tooltip">Save Lecture</span>
+        </button>
+        <button class="tool-btn text-purple-400 hover:text-purple-300" id="btn-fullscreen" onclick="toggleFullScreen()">
+            <i class="fas fa-expand"></i><span class="tool-tooltip">Fullscreen</span>
+        </button>
+        <div class="separator"></div>
+        
+        <!-- Navigation & Docs -->
+        <button class="tool-btn text-blue-400 hover:text-blue-300" onclick="toggleThumbnails()">
+            <i class="fas fa-layer-group"></i><span class="tool-tooltip">Pages</span>
+        </button>
+        <button class="tool-btn text-amber-400 hover:text-amber-300" onclick="toggleDocViewer()">
+            <i class="fas fa-file-pdf"></i><span class="tool-tooltip">Documents</span>
+        </button>
+        <div class="separator"></div>
+        
+        <!-- Board Settings Trigger -->
+        <button class="tool-btn text-teal-400 hover:text-teal-300 shadow-[0_0_15px_rgba(45,212,191,0.4)]" onclick="toggleWidget('boardSettingsWidget')">
+            <i class="fas fa-cog"></i><span class="tool-tooltip">Board Settings</span>
+        </button>
+
+        <!-- Hidden Inputs -->
+        <input type="file" id="fontUpload" class="hidden-input" accept=".ttf,.otf,.woff">
+        <input type="file" id="mediaUpload" class="hidden-input" accept="image/*,video/*,audio/*">
+        <input type="file" id="docUpload" class="hidden-input" accept=".pdf,.txt,.docx,.pptx,.xlsx,.csv,.wbproj">
+    </div>
+
+    <!-- Canvas Area -->
+    <div id="canvas-container">
+        <!-- Scaler wrapper to zoom everything together -->
+        <div id="board-scaler">
+            <canvas id="whiteboard"></canvas>
+            <div id="selection-marquee"></div>
+            <!-- Interactables append here -->
+        </div>
+        
+        <!-- Floating Zoom Controls -->
+        <div class="floating-zoom-controls">
+            <button onclick="zoom(0.1)" title="Enlarge"><i class="fas fa-plus"></i></button>
+            <button onclick="resetZoom()" title="Reset Zoom"><i class="fas fa-compress"></i></button>
+            <button onclick="zoom(-0.1)" title="Reduce"><i class="fas fa-minus"></i></button>
+        </div>
+
+        <!-- Page Navigation -->
+        <div class="page-nav">
+            <button onclick="prevPage()"><i class="fas fa-chevron-left"></i></button>
+            <span id="pageIndicator" class="font-bold text-sm">Page 1 / 1</span>
+            <button onclick="nextPage()"><i class="fas fa-chevron-right"></i></button>
+            <div class="w-px h-6 bg-gray-500 mx-2"></div>
+            <button onclick="addPage()"><i class="fas fa-plus"></i></button>
+        </div>
+
+        <!-- Thumbnail Panel -->
+        <div id="thumbnailPanel" class="thumbnail-panel"></div>
+    </div>
+
+    <!-- WIDGETS -->
+
+    <!-- Stickers Widget -->
+    <div id="stickersWidget" class="widget" style="width: 250px;">
+        <div class="widget-header">
+            <span><i class="fas fa-smile text-pink-500 mr-2"></i>Stickers</span>
+            <i class="fas fa-times cursor-pointer" onclick="toggleWidget('stickersWidget')"></i>
+        </div>
+        <div class="widget-content">
+            <div class="grid grid-cols-5 gap-2 text-2xl text-center" id="sticker-grid">
+                <!-- Injected via JS -->
+            </div>
+        </div>
+    </div>
+
+    <!-- QR Code Widget -->
+    <div id="qrWidget" class="widget" style="width: 300px;">
+        <div class="widget-header">
+            <span><i class="fas fa-qrcode text-blue-500 mr-2"></i>QR Code</span>
+            <i class="fas fa-times cursor-pointer" onclick="toggleWidget('qrWidget')"></i>
+        </div>
+        <div class="widget-content">
+            <input type="text" id="qrInput" class="w-full p-2 border border-gray-300 rounded mb-2 text-sm focus:outline-none focus:border-blue-500" placeholder="Paste URL here...">
+            <button onclick="generateQR()" class="w-full bg-blue-500 text-white p-2 rounded shadow hover:bg-blue-600 transition-colors font-bold">Generate to Board</button>
+            <div id="qrTemp" class="hidden"></div>
+        </div>
+    </div>
+
+    <!-- Calendar Widget -->
+    <div id="calendarWidget" class="widget" style="width: 320px;">
+        <div class="widget-header">
+            <span><i class="fas fa-calendar-alt text-yellow-500 mr-2"></i>Calendar</span>
+            <i class="fas fa-times cursor-pointer" onclick="toggleWidget('calendarWidget')"></i>
+        </div>
+        <div class="widget-content">
+            <div class="flex justify-between items-center mb-4">
+                <button onclick="changeMonth(-1)" class="p-1"><i class="fas fa-chevron-left text-slate-500"></i></button>
+                <div id="calMonthYear" class="font-bold text-slate-700"></div>
+                <button onclick="changeMonth(1)" class="p-1"><i class="fas fa-chevron-right text-slate-500"></i></button>
+            </div>
+            <div class="grid grid-cols-7 gap-1 text-center text-xs font-bold text-slate-500 mb-2">
+                <div>Su</div><div>Mo</div><div>Tu</div><div>We</div><div>Th</div><div>Fr</div><div>Sa</div>
+            </div>
+            <div id="calDays" class="grid grid-cols-7 gap-1 text-center text-sm"></div>
+            
+            <!-- Note Area for Selected Date -->
+            <div id="calNoteArea" class="mt-3 pt-3 border-t border-gray-200 hidden">
+                <div class="flex justify-between items-center mb-1">
+                    <span id="calNoteDate" class="text-xs font-bold text-slate-600"></span>
+                    <i class="fas fa-edit text-yellow-500 text-xs"></i>
+                </div>
+                <textarea id="calNoteInput" class="w-full p-2 border border-yellow-300 bg-yellow-50 rounded text-sm focus:outline-none focus:ring-2 focus:ring-yellow-500 resize-none shadow-inner transition-colors" rows="2" placeholder="Write a note for this date..."></textarea>
+            </div>
+        </div>
+    </div>
+
+    <!-- Dice Widget -->
+    <div id="diceWidget" class="widget" style="width: 280px;">
+        <div class="widget-header">
+            <span><i class="fas fa-dice text-slate-700 mr-2"></i>Dice</span>
+            <i class="fas fa-times cursor-pointer" onclick="toggleWidget('diceWidget')"></i>
+        </div>
+        <div class="widget-content flex flex-col items-center py-4">
+            <div id="diceWrapper" class="relative w-[160px] h-[160px] flex items-center justify-center mb-8 transition-transform duration-75">
+                <div class="absolute inset-4 bg-black rounded-2xl"></div>
+                <i id="diceIcon" class="fas fa-dice-one text-[160px] text-white relative z-10 drop-shadow-2xl"></i>
+            </div>
+            <button onclick="rollDice()" class="w-full bg-slate-800 text-white p-3 rounded-lg shadow-lg hover:bg-slate-700 transition-colors font-bold text-lg">Roll Dice</button>
+        </div>
+    </div>
+
+    <!-- Group Maker Widget -->
+    <div id="groupWidget" class="widget" style="width: 300px;">
+        <div class="widget-header">
+            <span><i class="fas fa-users text-green-500 mr-2"></i>Group Maker</span>
+            <i class="fas fa-times cursor-pointer" onclick="toggleWidget('groupWidget')"></i>
+        </div>
+        <div class="widget-content">
+            <textarea id="groupNames" rows="3" class="w-full p-2 border border-gray-300 rounded text-sm focus:outline-none focus:border-green-500 mb-2" placeholder="Paste names separated by commas..."></textarea>
+            <div class="flex gap-2 mb-2">
+                <input type="number" id="groupCount" min="2" value="2" class="w-1/3 p-2 border border-gray-300 rounded text-sm text-center">
+                <button onclick="makeGroups()" class="w-2/3 bg-green-500 text-white p-2 rounded shadow hover:bg-green-600 transition-colors font-bold">Make Groups</button>
+            </div>
+            <div id="groupResult" class="max-h-[150px] overflow-y-auto text-sm text-slate-700 p-2 bg-slate-50 border border-slate-200 rounded"></div>
+        </div>
+    </div>
+
+    <!-- Poll Widget -->
+    <div id="pollWidget" class="widget" style="width: 350px;">
+        <div class="widget-header">
+            <span><i class="fas fa-chart-bar text-purple-500 mr-2"></i>Live Poll</span>
+            <i class="fas fa-times cursor-pointer" onclick="toggleWidget('pollWidget')"></i>
+        </div>
+        <div class="widget-content">
+            <div id="pollSetup">
+                <input type="text" id="pollQ" class="w-full p-2 border border-gray-300 rounded mb-2 text-sm font-bold focus:border-purple-500 outline-none" placeholder="Question?">
+                <input type="text" id="pollOpt1" class="w-full p-2 border border-gray-300 rounded mb-2 text-sm focus:border-purple-500 outline-none" placeholder="Option 1">
+                <input type="text" id="pollOpt2" class="w-full p-2 border border-gray-300 rounded mb-2 text-sm focus:border-purple-500 outline-none" placeholder="Option 2">
+                <button onclick="startPoll()" class="w-full bg-purple-500 text-white p-2 rounded shadow hover:bg-purple-600 transition-colors font-bold mt-2">Start Poll</button>
+            </div>
+            <div id="pollActive" class="hidden">
+                <h4 id="pollActiveQ" class="font-bold text-slate-800 mb-3 text-center"></h4>
+                <div id="pollBars"></div>
+                <button onclick="resetPoll()" class="w-full bg-slate-200 text-slate-600 p-2 rounded hover:bg-slate-300 transition-colors text-sm font-bold mt-3">Reset Poll</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Board Settings Widget -->
+    <div id="boardSettingsWidget" class="widget">
+        <div class="widget-header">
+            <span><i class="fas fa-cog mr-2 text-teal-500"></i>Board Settings</span>
+            <i class="fas fa-times cursor-pointer" onclick="toggleWidget('boardSettingsWidget')"></i>
+        </div>
+        <div class="widget-content">
+            <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Toolbar Dock</label>
+            <div class="grid grid-cols-4 gap-2 mb-4">
+                <button class="settings-btn active" id="dock-left" onclick="setDockPosition('left')"><i class="fas fa-arrow-left"></i> Left</button>
+                <button class="settings-btn" id="dock-right" onclick="setDockPosition('right')"><i class="fas fa-arrow-right"></i> Right</button>
+                <button class="settings-btn" id="dock-top" onclick="setDockPosition('top')"><i class="fas fa-arrow-up"></i> Top</button>
+                <button class="settings-btn" id="dock-bottom" onclick="setDockPosition('bottom')"><i class="fas fa-arrow-down"></i> Bottom</button>
+            </div>
+
+            <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Background Color</label>
+            <div class="flex items-center gap-3 mb-4">
+                <div class="color-swatch" style="background: #fafaf9;" onclick="setBoardBg('#fafaf9')" title="Classic White"></div>
+                <div class="color-swatch" style="background: #1e293b;" onclick="setBoardBg('#1e293b')" title="Dark Mode"></div>
+                <div class="color-swatch" style="background: #166534;" onclick="setBoardBg('#166534')" title="Greenboard"></div>
+                <div class="color-swatch" style="background: #1e3a8a;" onclick="setBoardBg('#1e3a8a')" title="Blueprint"></div>
+                <div class="w-px h-8 bg-gray-300 mx-1"></div>
+                <div class="relative flex items-center">
+                    <input type="color" id="customBgColor" value="#fafaf9" class="w-8 h-8 rounded border-none cursor-pointer p-0 bg-transparent" onchange="setBoardBg(this.value)">
+                    <span class="text-xs text-gray-500 ml-2 font-medium">Custom</span>
+                </div>
+            </div>
+            
+            <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Writing Pattern</label>
+            <div class="grid grid-cols-4 gap-2 mb-4">
+                <button class="settings-btn active" id="pat-none" onclick="setBoardPattern('none')">Blank</button>
+                <button class="settings-btn" id="pat-lines" onclick="setBoardPattern('lines')"><i class="fas fa-bars"></i> Lines</button>
+                <button class="settings-btn" id="pat-grid" onclick="setBoardPattern('grid')"><i class="fas fa-th"></i> Grid</button>
+                <button class="settings-btn" id="pat-brb" onclick="setBoardPattern('brb')" title="Blue-Red-Blue"><i class="fas fa-grip-lines"></i> 3 Lines</button>
+            </div>
+
+            <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Board Brightness</label>
+            <div class="flex items-center gap-3">
+                <i class="fas fa-moon text-slate-400"></i>
+                <input type="range" id="boardBrightness" min="30" max="150" value="100" class="flex-1 cursor-pointer accent-blue-500" oninput="setBoardBrightness(this.value)">
+                <i class="fas fa-sun text-slate-400"></i>
+            </div>
+        </div>
+    </div>
+
+    <!-- Multi-Timer Widget -->
+    <div id="timerWidget" class="widget" style="width: 320px;">
+        <div class="widget-header">
+            <span><i class="fas fa-stopwatch mr-2 text-orange-500"></i>Timers</span>
+            <i class="fas fa-times cursor-pointer" onclick="toggleWidget('timerWidget')"></i>
+        </div>
+        <div class="widget-content text-center">
+            <div class="flex mb-4 border border-slate-200 rounded overflow-hidden">
+                <button class="tab-btn active" id="tab-btn-cd" onclick="switchTimerTab('cd')">Countdown</button>
+                <button class="tab-btn" id="tab-btn-vis" onclick="switchTimerTab('vis')">Visual</button>
+                <button class="tab-btn" id="tab-btn-sw" onclick="switchTimerTab('sw')">Stopwatch</button>
+            </div>
+            
+            <div id="tab-cd">
+                <input type="number" id="timerMin" class="w-16 p-2 border border-gray-300 rounded text-center text-xl font-bold text-slate-700 focus:border-blue-500 outline-none" value="05" min="0"> :
+                <input type="number" id="timerSec" class="w-16 p-2 border border-gray-300 rounded text-center text-xl font-bold text-slate-700 focus:border-blue-500 outline-none" value="00" min="0" max="59">
+                <div class="mt-4 flex justify-center gap-2">
+                    <button onclick="startTimer()" class="bg-green-500 text-white px-3 py-2 rounded shadow hover:bg-green-600 font-bold">Start</button>
+                    <button onclick="pauseTimer()" class="bg-yellow-500 text-white px-3 py-2 rounded shadow hover:bg-yellow-600 font-bold">Pause</button>
+                    <button onclick="resetTimer()" class="bg-red-500 text-white px-3 py-2 rounded shadow hover:bg-red-600 font-bold">Reset</button>
+                </div>
+            </div>
+            
+            <div id="tab-vis" class="hidden flex flex-col items-center">
+                <div class="relative w-32 h-32 mb-2">
+                    <svg class="w-full h-full transform -rotate-90" viewBox="0 0 100 100">
+                        <circle cx="50" cy="50" r="45" fill="none" stroke="#e2e8f0" stroke-width="10"></circle>
+                        <circle id="visCircle" cx="50" cy="50" r="45" fill="none" stroke="#3b82f6" stroke-width="10" stroke-dasharray="283" stroke-dashoffset="0" class="transition-all duration-1000 linear"></circle>
+                    </svg>
+                    <div class="absolute inset-0 flex items-center justify-center font-bold text-2xl text-slate-700" id="visText">1:00</div>
+                </div>
+                <div class="flex gap-2">
+                    <input type="number" id="visMin" value="1" class="w-12 border p-1 text-center rounded text-sm"> min
+                </div>
+                <div class="mt-2 flex gap-2">
+                    <button onclick="startVisTimer()" class="bg-blue-500 text-white px-3 py-1 rounded shadow hover:bg-blue-600 text-sm font-bold">Start</button>
+                    <button onclick="resetVisTimer()" class="bg-slate-500 text-white px-3 py-1 rounded shadow hover:bg-slate-600 text-sm font-bold">Reset</button>
+                </div>
+            </div>
+
+            <div id="tab-sw" class="hidden">
+                <div id="swDisplay" class="text-4xl font-mono font-bold text-slate-700 mb-4 tracking-wider">00:00:00</div>
+                <div class="flex justify-center gap-2">
+                    <button onclick="startSw()" class="bg-blue-500 text-white px-4 py-2 rounded shadow hover:bg-blue-600 font-bold">Start</button>
+                    <button onclick="pauseSw()" class="bg-yellow-500 text-white px-4 py-2 rounded shadow hover:bg-yellow-600 font-bold">Pause</button>
+                    <button onclick="resetSw()" class="bg-slate-500 text-white px-4 py-2 rounded shadow hover:bg-slate-600 font-bold">Reset</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Name Picker Widget -->
+    <div id="pickerWidget" class="widget">
+        <div class="widget-header">
+            <span><i class="fas fa-random mr-2 text-orange-500"></i>Name Picker</span>
+            <i class="fas fa-times cursor-pointer" onclick="toggleWidget('pickerWidget')"></i>
+        </div>
+        <div class="widget-content">
+            <textarea id="pickerNames" rows="4" class="w-full p-3 border border-gray-300 rounded-lg text-sm focus:outline-none focus:border-blue-500" placeholder="Enter names separated by commas or new lines..."></textarea>
+            <div class="picker-result" id="pickerResult">?</div>
+            <button onclick="spinPicker()" class="w-full bg-gradient-to-r from-indigo-500 to-purple-500 text-white px-4 py-3 rounded-lg shadow-lg hover:from-indigo-600 hover:to-purple-600 font-bold text-lg transition-all transform hover:-translate-y-0.5">SPIN</button>
+        </div>
+    </div>
+
+    <!-- Translator Widget -->
+    <div id="translateWidget" class="widget" style="width: 400px;">
+        <div class="widget-header">
+            <span><i class="fas fa-language mr-2 text-orange-500"></i>Translator</span>
+            <i class="fas fa-times cursor-pointer" onclick="toggleWidget('translateWidget')"></i>
+        </div>
+        <div class="widget-content">
+            <div class="flex gap-2 mb-3">
+                <button onclick="translateText('en|zh-CN')" class="flex-1 bg-blue-50 text-blue-600 border border-blue-200 font-semibold text-xs py-2 rounded-lg hover:bg-blue-500 hover:text-white transition-colors">EN to ZH</button>
+                <button onclick="translateText('zh-CN|en')" class="flex-1 bg-blue-50 text-blue-600 border border-blue-200 font-semibold text-xs py-2 rounded-lg hover:bg-blue-500 hover:text-white transition-colors">ZH to EN</button>
+                <button onclick="toggleKeyboard()" class="flex-1 bg-slate-100 text-slate-600 border border-slate-300 font-semibold text-xs py-2 rounded-lg hover:bg-slate-600 hover:text-white transition-colors"><i class="fas fa-keyboard"></i></button>
+            </div>
+            <textarea id="transInput" rows="3" class="w-full p-3 border border-gray-300 rounded-lg mb-2 text-sm focus:outline-none focus:border-blue-500" placeholder="Enter text to translate..."></textarea>
+            <div class="text-xs font-bold text-gray-500 mb-1 uppercase tracking-wider">Result</div>
+            <div id="transOutput" class="w-full p-3 bg-slate-50 border border-slate-200 rounded-lg min-h-[60px] text-sm whitespace-pre-wrap font-medium text-slate-700"></div>
+            
+            <div id="keyboard">
+                <div id="kb-rows"></div>
+                <div class="key-row mt-1">
+                    <div class="key w-16" onclick="kbAction('shift')">Shift</div>
+                    <div class="key w-32" onclick="kbType(' ')">Space</div>
+                    <div class="key w-16" onclick="kbAction('backspace')">Bksp</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Document Viewer Screen -->
+    <div id="doc-viewer" class="hidden absolute top-0 left-[72px] w-[calc(100%-72px)] h-full bg-[#fafaf9] z-[200] flex flex-col transition-all duration-300">
+        <div class="h-[72px] bg-white border-b border-gray-200 shadow-sm flex items-center justify-between px-8">
+            <div class="flex items-center gap-4">
+                <div class="w-10 h-10 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-xl shadow-inner">
+                    <i class="fas fa-folder-open"></i>
+                </div>
+                <h2 class="text-2xl font-bold text-slate-800">Document Library</h2>
+            </div>
+            <div class="flex items-center gap-3">
+                <button onclick="toggleDocViewer()" class="px-6 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl shadow-md hover:shadow-lg hover:from-blue-700 hover:to-indigo-700 font-bold transition-all flex items-center gap-2 transform hover:-translate-y-0.5">
+                    <i class="fas fa-chalkboard"></i> Back to Whiteboard
+                </button>
+            </div>
+        </div>
+        <div class="flex-1 flex overflow-hidden">
+            <div class="w-72 bg-slate-50 border-r border-gray-200 p-6 flex flex-col gap-4 z-10 shadow-[4px_0_24px_rgba(0,0,0,0.02)]">
+                <button onclick="document.getElementById('docUpload').click()" class="w-full py-3 bg-white border-2 border-dashed border-blue-400 text-blue-600 rounded-xl hover:bg-blue-50 hover:border-blue-600 transition-colors font-semibold flex justify-center items-center gap-2">
+                    <i class="fas fa-cloud-upload-alt text-lg"></i> Upload Document
+                </button>
+                <div class="h-px bg-gray-200 w-full my-2"></div>
+                <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Your Files</h3>
+                <div id="doc-list" class="flex-1 overflow-y-auto flex flex-col gap-2 pr-2"></div>
+            </div>
+            <div class="flex-1 relative bg-slate-200/50 flex flex-col" id="doc-content-area">
+                <div id="pdf-controls" class="hidden w-full bg-white border-b border-gray-200 p-2 flex justify-center items-center gap-3 shadow-sm z-10 flex-wrap">
+                    <button onclick="onPrevPage()" class="w-8 h-8 flex items-center justify-center bg-slate-100 rounded hover:bg-blue-100 hover:text-blue-600 transition-colors"><i class="fas fa-chevron-left"></i></button>
+                    <div class="text-sm font-semibold text-slate-600">Page <span id="page_num">1</span> of <span id="page_count">1</span></div>
+                    <button onclick="onNextPage()" class="w-8 h-8 flex items-center justify-center bg-slate-100 rounded hover:bg-blue-100 hover:text-blue-600 transition-colors"><i class="fas fa-chevron-right"></i></button>
+                    <div class="w-px h-6 bg-gray-300 mx-1"></div>
+                    <button onclick="onZoomOut()" class="w-8 h-8 flex items-center justify-center bg-slate-100 rounded hover:bg-blue-100 hover:text-blue-600 transition-colors"><i class="fas fa-search-minus"></i></button>
+                    <div class="text-sm font-semibold text-slate-600 w-12 text-center" id="zoom_val">100%</div>
+                    <button onclick="onZoomIn()" class="w-8 h-8 flex items-center justify-center bg-slate-100 rounded hover:bg-blue-100 hover:text-blue-600 transition-colors"><i class="fas fa-search-plus"></i></button>
+                    <div class="w-px h-6 bg-gray-300 mx-1"></div>
+                    <button id="btn-pdf-pen" onclick="setPdfTool('pen')" class="tool-active-hl w-8 h-8 flex items-center justify-center bg-slate-100 rounded hover:bg-blue-100 hover:text-blue-600 transition-colors" title="Pen"><i class="fas fa-pen"></i></button>
+                    <button id="btn-pdf-highlight" onclick="setPdfTool('highlight')" class="tool-active-hl w-8 h-8 flex items-center justify-center bg-slate-100 rounded hover:bg-blue-100 hover:text-blue-600 transition-colors" title="Highlighter"><i class="fas fa-highlighter"></i></button>
+                    <button id="btn-pdf-eraser" onclick="setPdfTool('eraser')" class="tool-active-hl w-8 h-8 flex items-center justify-center bg-slate-100 rounded hover:bg-blue-100 hover:text-blue-600 transition-colors" title="Eraser"><i class="fas fa-eraser"></i></button>
+                    <button id="btn-pdf-mag" onclick="setPdfTool('magnifier')" class="tool-active-hl w-8 h-8 flex items-center justify-center bg-slate-100 rounded hover:bg-blue-100 hover:text-blue-600 transition-colors" title="Magnifier"><i class="fas fa-search"></i></button>
+                    <div class="flex items-center gap-1 bg-slate-50 px-2 py-1 rounded border border-gray-200">
+                        <input type="color" id="pdf-color" value="#eab308" class="w-6 h-6 border-none cursor-pointer p-0 bg-transparent rounded" onchange="updatePdfPenSettings()" title="Color">
+                        <i class="fas fa-circle text-xs text-gray-400 ml-1"></i>
+                        <input type="range" id="pdf-size" min="1" max="20" value="3" class="w-16 cursor-pointer accent-blue-500" onchange="updatePdfPenSettings()" title="Thickness">
+                        <i class="fas fa-eye text-xs text-gray-400 ml-1"></i>
+                        <input type="range" id="pdf-opacity" min="0.1" max="1" step="0.1" value="1" class="w-16 cursor-pointer accent-blue-500" title="Opacity" onchange="updatePdfPenSettings()">
+                    </div>
+                    <div class="w-px h-6 bg-gray-300 mx-1"></div>
+                    <button onclick="saveCurrentPdfPage()" class="w-8 h-8 flex items-center justify-center bg-green-50 text-green-600 rounded border border-green-200 hover:bg-green-500 hover:text-white transition-colors" title="Save Current Page as Image"><i class="fas fa-file-image"></i></button>
+                    <button onclick="openModal('printModal')" class="w-8 h-8 flex items-center justify-center bg-slate-100 rounded hover:bg-blue-100 hover:text-blue-600 transition-colors" title="Print Current Page"><i class="fas fa-print"></i></button>
+                    <button onclick="openModal('exportModal')" class="w-8 h-8 flex items-center justify-center bg-indigo-50 text-indigo-600 rounded border border-indigo-200 hover:bg-indigo-500 hover:text-white transition-colors" title="Export Project (Document + Notes)"><i class="fas fa-file-export"></i></button>
+                    <div class="w-px h-6 bg-gray-300 mx-1"></div>
+                    <button onclick="toggleDocFullscreen()" class="w-8 h-8 flex items-center justify-center bg-slate-100 rounded hover:bg-blue-100 hover:text-blue-600 transition-colors" title="Fullscreen Document"><i class="fas fa-expand" id="pdf-fs-icon"></i></button>
+                </div>
+                <div id="doc-placeholder" class="absolute inset-0 flex flex-col items-center justify-center text-slate-400 z-0">
+                    <div class="w-24 h-24 bg-white rounded-full flex items-center justify-center shadow-md mb-6">
+                        <i class="fas fa-file-alt text-4xl text-slate-300"></i>
+                    </div>
+                    <p class="text-lg font-bold text-slate-500">Select or upload a document</p>
+                    <p class="text-sm mt-2">Supports PDF, TXT, Images, and .wbproj</p>
+                </div>
+                <div id="doc-render-area" class="w-full flex-1 hidden bg-slate-200 overflow-auto flex justify-center items-start p-6 z-0 relative shadow-inner">
+                    <div id="pdf-wrapper" class="relative hidden">
+                        <canvas id="pdf-base-canvas" class="shadow-2xl border border-gray-300 bg-white block"></canvas>
+                        <canvas id="pdf-overlay-canvas" class="absolute top-0 left-0 z-10 cursor-default touch-none"></canvas>
+                        <canvas id="magnifier-glass" class="absolute rounded-full border-[3px] border-blue-500 shadow-lg pointer-events-none hidden z-20 bg-white" width="150" height="150"></canvas>
+                    </div>
+                    <div id="non-pdf-render" class="w-full h-full hidden flex items-start justify-center"></div>
+                </div>
+                <div id="doc-unsupported" class="absolute inset-0 flex flex-col items-center justify-center text-slate-600 hidden bg-slate-100 p-8 text-center z-0">
+                    <i class="fas fa-file-excel text-6xl mb-6 text-slate-300"></i>
+                    <h3 class="text-2xl font-bold mb-3 text-slate-800">Preview Not Available</h3>
+                    <p class="max-w-md text-slate-500">Browser security prevents the local preview of raw Office files (DOCX, PPTX, XLSX) without a server.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Overlay & Modals Elements -->
+    <div id="modal-overlay" class="modal-overlay"></div>
+
+    <!-- Print Modal -->
+    <div id="printModal" class="premium-modal">
+        <h3 class="text-xl font-bold text-slate-800 mb-4 border-b pb-2"><i class="fas fa-print text-blue-500 mr-2"></i>Print Settings</h3>
+        <label class="block text-sm font-semibold text-slate-600 mb-2">Paper Size</label>
+        <select id="printPaperSize" class="w-full p-3 border border-gray-300 rounded-lg mb-6 focus:outline-none focus:border-blue-500 font-medium text-slate-700">
+            <option value="A4">A4</option><option value="A3">A3</option><option value="Letter">Letter</option><option value="Legal">Legal</option>
+        </select>
+        <div class="flex justify-end gap-3">
+            <button onclick="closeModal('printModal')" class="px-5 py-2 text-slate-600 font-semibold hover:bg-slate-100 rounded-lg transition-colors">Cancel</button>
+            <button onclick="executePrint()" class="px-5 py-2 bg-blue-600 text-white font-bold rounded-lg shadow-md hover:bg-blue-700 hover:shadow-lg transition-all">Print Now</button>
+        </div>
+    </div>
+
+    <!-- Export Modal -->
+    <div id="exportModal" class="premium-modal">
+        <h3 class="text-xl font-bold text-slate-800 mb-4 border-b pb-2"><i class="fas fa-file-export text-indigo-500 mr-2"></i>Export Project</h3>
+        <p class="text-xs text-slate-500 mb-4">Exporting saves the original PDF and your editable drawing layers as a <b>.wbproj</b> file. You can upload this file later to continue editing.</p>
+        <label class="block text-sm font-semibold text-slate-600 mb-2">Rename File:</label>
+        <div class="flex items-center mb-6 border border-gray-300 rounded-lg focus-within:border-indigo-500 overflow-hidden shadow-sm">
+            <input type="text" id="exportFilename" class="w-full p-3 outline-none font-medium text-slate-700" value="My_Project">
+            <span class="px-3 bg-gray-100 text-slate-500 font-bold border-l border-gray-300 h-full flex items-center">.wbproj</span>
+        </div>
+        <div class="flex justify-end gap-3">
+            <button onclick="closeModal('exportModal')" class="px-5 py-2 text-slate-600 font-semibold hover:bg-slate-100 rounded-lg transition-colors">Cancel</button>
+            <button onclick="executeExport()" class="px-5 py-2 bg-indigo-600 text-white font-bold rounded-lg shadow-md hover:bg-indigo-700 hover:shadow-lg transition-all">Save to Device</button>
+        </div>
+    </div>
+
+    <!-- JavaScript Application Logic -->
+    <script>
+        // --- Core State Variables (Declared exactly once) ---
+        let currentTool = 'pen'; 
+        let currentColor = '#000000';
+        let currentLineWidth = 3;
+        let scale = 1;
+        let isDrawing = false;
+        let lastX = 0; let lastY = 0;
+        let customFontName = 'Arial';
+        let currentBgColor = '#fafaf9';
+        let currentPattern = 'none';
+        let currentBrightness = 100;
+        let currentDock = 'left';
+
+        let pages = [{ id: 0, dataURL: null }];
+        let currentPageIndex = 0;
+        let pageCounter = 0;
+
+        let marqueeStartX = 0, marqueeStartY = 0;
+
+        let calendarNotes = {};
+        let selectedCalDate = null;
+        let calYear = new Date().getFullYear();
+        let calMonth = new Date().getMonth();
+
+        let timerInterval, timerRunning = false;
+        let visInterval, visRunning = false, visTotalSecs = 0, visCurrentSecs = 0;
+        let swInterval, swRunning = false, swSecs = 0;
+
+        let pickerAudioCtx;
+        let pollData = { opt1: 0, opt2: 0, n1: '', n2: '' };
+        
+        let kbShift = false; 
+        const kbLayout = [ ['1','2','3','4','5','6','7','8','9','0'], ['q','w','e','r','t','y','u','i','o','p'], ['a','s','d','f','g','h','j','k','l'], ['z','x','c','v','b','n','m',',','.','?'] ];
+
+        let uploadedDocs = []; let currentDocId = null;
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        let pdfDoc = null, pageNum = 1, pageRendering = false, pageNumPending = null, pdfScale = 1.25;
+        let pdfAnnotations = {}, currentPdfTool = 'none', isPdfDrawing = false, pdfLastX = 0, pdfLastY = 0;
+        let pdfPenColor = '#eab308', pdfPenSize = 3, pdfPenOpacity = 1.0;
+
+        // --- DOM Elements ---
+        const canvas = document.getElementById('whiteboard');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        const container = document.getElementById('canvas-container');
+        const boardScaler = document.getElementById('board-scaler');
+        const mainToolbar = document.getElementById('main-toolbar');
+        const docViewer = document.getElementById('doc-viewer');
+        const marquee = document.getElementById('selection-marquee');
+        const pdfBaseCanvas = document.getElementById('pdf-base-canvas'); 
+        const pdfCtx = pdfBaseCanvas.getContext('2d');
+        const pdfOverlayCanvas = document.getElementById('pdf-overlay-canvas'); 
+        const pdfOverlayCtx = pdfOverlayCanvas.getContext('2d', { willReadFrequently: true });
+
+        // --- Initialization ---
+        function initCanvas() {
+            canvas.width = container.clientWidth; 
+            canvas.height = container.clientHeight;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+        }
+
+        window.addEventListener('resize', () => {
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = canvas.width; tempCanvas.height = canvas.height;
+            tempCanvas.getContext('2d').drawImage(canvas, 0, 0);
+            canvas.width = container.clientWidth; canvas.height = container.clientHeight;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(tempCanvas, 0, 0);
+            saveCurrentPageData();
+        });
+
+        // --- Board Settings & Docking Logic ---
+        function setBoardBg(color) {
+            currentBgColor = color; document.getElementById('customBgColor').value = color;
+            container.style.backgroundColor = color;
+            if ((color === '#1e293b' || color === '#166534' || color === '#1e3a8a') && currentColor === '#000000') {
+                currentColor = '#ffffff'; 
+            } else if (color === '#fafaf9' && currentColor === '#ffffff') {
+                currentColor = '#000000'; 
+            }
+        }
+        
+        function setBoardPattern(pat) {
+            currentPattern = pat;
+            document.querySelectorAll('#boardSettingsWidget .settings-btn').forEach(b => { if(b.id.startsWith('pat-')) b.classList.remove('active'); });
+            document.getElementById(`pat-${pat}`).classList.add('active');
+            if(pat === 'lines') {
+                container.style.backgroundImage = 'repeating-linear-gradient(transparent, transparent 39px, rgba(148, 163, 184, 0.4) 39px, rgba(148, 163, 184, 0.4) 40px)';
+            } else if(pat === 'grid') {
+                container.style.backgroundImage = 'linear-gradient(to right, rgba(148, 163, 184, 0.2) 1px, transparent 1px), linear-gradient(to bottom, rgba(148, 163, 184, 0.2) 1px, transparent 1px)';
+                container.style.backgroundSize = '40px 40px';
+            } else if (pat === 'brb') {
+                container.style.backgroundImage = 'repeating-linear-gradient(transparent, transparent 38px, rgba(59,130,246,0.6) 38px, rgba(59,130,246,0.6) 40px, transparent 40px, transparent 78px, rgba(239,68,68,0.6) 78px, rgba(239,68,68,0.6) 80px, transparent 80px, transparent 118px, rgba(59,130,246,0.6) 118px, rgba(59,130,246,0.6) 120px, transparent 120px, transparent 160px)';
+            } else {
+                container.style.backgroundImage = 'none';
+            }
+        }
+
+        function setBoardBrightness(val) { currentBrightness = val; container.style.filter = `brightness(${val}%)`; }
+        
+        function setDockPosition(pos) {
+            currentDock = pos;
+            document.querySelectorAll('#boardSettingsWidget .settings-btn').forEach(btn => { if(btn.id.startsWith('dock-')) btn.classList.remove('active'); });
+            document.getElementById(`dock-${pos}`).classList.add('active');
+            mainToolbar.className = `toolbar dock-${pos}`;
+            container.style.top = '0'; container.style.left = '0'; container.style.width = '100%'; container.style.height = '100%';
+            docViewer.style.top = '0'; docViewer.style.left = '0'; docViewer.style.width = '100%'; docViewer.style.height = '100%';
+
+            if (pos === 'left') { container.style.left = '72px'; container.style.width = 'calc(100% - 72px)'; docViewer.style.left = '72px'; docViewer.style.width = 'calc(100% - 72px)'; }
+            else if (pos === 'right') { container.style.width = 'calc(100% - 72px)'; docViewer.style.width = 'calc(100% - 72px)'; }
+            else if (pos === 'top') { container.style.top = '72px'; container.style.height = 'calc(100% - 72px)'; docViewer.style.top = '72px'; docViewer.style.height = 'calc(100% - 72px)'; }
+            else if (pos === 'bottom') { container.style.height = 'calc(100% - 72px)'; docViewer.style.height = 'calc(100% - 72px)'; }
+            setTimeout(() => window.dispatchEvent(new Event('resize')), 50);
+        }
+
+        // --- Paging Logic ---
+        function saveCurrentPageData() { pages[currentPageIndex].dataURL = canvas.toDataURL(); }
+        function updatePageVisibility() {
+            document.querySelectorAll('.page-element').forEach(el => {
+                el.style.display = parseInt(el.dataset.pageIndex) === currentPageIndex ? el.dataset.displayType || 'flex' : 'none';
+            });
+            document.getElementById('pageIndicator').textContent = `Page ${currentPageIndex + 1} / ${pages.length}`;
+            if(document.getElementById('thumbnailPanel').style.display === 'flex') renderThumbnails();
+        }
+
+        function loadPage(index) {
+            saveCurrentPageData(); currentPageIndex = index;
+            ctx.clearRect(0, 0, canvas.width, canvas.height); 
+            if(pages[currentPageIndex].dataURL) { const img = new Image(); img.onload = () => ctx.drawImage(img, 0, 0); img.src = pages[currentPageIndex].dataURL; }
+            updatePageVisibility();
+        }
+
+        function prevPage() { if (currentPageIndex > 0) loadPage(currentPageIndex - 1); }
+        function nextPage() { if (currentPageIndex < pages.length - 1) loadPage(currentPageIndex + 1); }
+        function addPage() { saveCurrentPageData(); pageCounter++; pages.push({ id: pageCounter, dataURL: null }); loadPage(pages.length - 1); }
+
+        function toggleThumbnails() {
+            const panel = document.getElementById('thumbnailPanel');
+            if (panel.style.display === 'flex') panel.style.display = 'none';
+            else { saveCurrentPageData(); renderThumbnails(); panel.style.display = 'flex'; }
+        }
+
+        function renderThumbnails() {
+            const panel = document.getElementById('thumbnailPanel'); panel.innerHTML = '';
+            pages.forEach((page, index) => {
+                const thumb = document.createElement('div'); thumb.className = `thumbnail ${index === currentPageIndex ? 'active' : ''}`;
+                if (page.dataURL) {
+                    const thumbWrap = document.createElement('div');
+                    thumbWrap.style.width = '100%'; thumbWrap.style.height = '100%'; thumbWrap.style.backgroundColor = currentBgColor; 
+                    thumbWrap.style.backgroundImage = `url(${page.dataURL})`; thumbWrap.style.backgroundSize = 'contain';
+                    thumbWrap.style.backgroundPosition = 'center'; thumbWrap.style.backgroundRepeat = 'no-repeat'; thumbWrap.style.borderRadius = '8px';
+                    thumb.appendChild(thumbWrap);
+                } else thumb.style.backgroundColor = currentBgColor;
+                thumb.onclick = () => loadPage(index);
+                const num = document.createElement('div'); num.className = 'thumbnail-num'; num.textContent = index + 1;
+                thumb.appendChild(num); panel.appendChild(thumb);
+            });
+        }
+
+        // --- Core Drawing & Smart Selection Logic ---
+        function getPointerPos(e) {
+            const rect = boardScaler.getBoundingClientRect();
+            return { x: (e.clientX - rect.left) / scale, y: (e.clientY - rect.top) / scale };
+        }
+
+        function applyDrawSettings() {
+            if (currentTool === 'eraser') {
+                ctx.globalCompositeOperation = 'destination-out'; ctx.strokeStyle = 'rgba(0,0,0,1)'; ctx.lineWidth = 30;
+            } else {
+                ctx.globalCompositeOperation = 'source-over'; ctx.strokeStyle = currentColor; ctx.lineWidth = currentLineWidth;
+            }
+        }
+
+        function autoExtract(startX, startY) {
+            const w = canvas.width, h = canvas.height;
+            const imgData = ctx.getImageData(0, 0, w, h);
+            const data = imgData.data;
+
+            let hitX = -1, hitY = -1;
+            for(let r=0; r<=10; r++) {
+                for(let dy=-r; dy<=r; dy++) {
+                    for(let dx=-r; dx<=r; dx++) {
+                        const nx = Math.round(startX + dx), ny = Math.round(startY + dy);
+                        if(nx>=0 && nx<w && ny>=0 && ny<h && data[(ny*w + nx)*4 + 3] > 0) {
+                            hitX = nx; hitY = ny; break;
+                        }
+                    }
+                    if(hitX !== -1) break;
+                }
+                if(hitX !== -1) break;
+            }
+
+            if(hitX === -1) return false;
+
+            const visited = new Uint8Array(w * h);
+            const queue = new Int32Array(w * h); 
+            let qHead = 0, qTail = 0;
+
+            queue[qTail++] = hitY * w + hitX;
+            visited[hitY * w + hitX] = 1;
+
+            let minX = hitX, maxX = hitX, minY = hitY, maxY = hitY;
+            const gap = 3; 
+
+            while(qHead < qTail) {
+                const idx = queue[qHead++];
+                const cx = idx % w; const cy = Math.floor(idx / w);
+                if(cx < minX) minX = cx; if(cx > maxX) maxX = cx;
+                if(cy < minY) minY = cy; if(cy > maxY) maxY = cy;
+
+                for(let dy = -gap; dy <= gap; dy++) {
+                    for(let dx = -gap; dx <= gap; dx++) {
+                        const nx = cx + dx, ny = cy + dy;
+                        if(nx >= 0 && nx < w && ny >= 0 && ny < h) {
+                            const nIdx = ny * w + nx;
+                            if(visited[nIdx] === 0 && data[nIdx * 4 + 3] > 0) {
+                                visited[nIdx] = 1; queue[qTail++] = nIdx;
+                            }
+                        }
+                    }
+                }
+            }
+
+            const pad = 8;
+            minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
+            maxX = Math.min(w - 1, maxX + pad); maxY = Math.min(h - 1, maxY + pad);
+            const extW = maxX - minX + 1, extH = maxY - minY + 1;
+
+            const extCanvas = document.createElement('canvas');
+            extCanvas.width = extW; extCanvas.height = extH;
+            const extCtx = extCanvas.getContext('2d');
+            const extImgData = extCtx.createImageData(extW, extH);
+
+            for(let i=0; i<qTail; i++) {
+                const idx = queue[i];
+                const px = idx % w; const py = Math.floor(idx / w);
+                const extIdx = ((py - minY) * extW + (px - minX)) * 4;
+                const origIdx = idx * 4;
+                extImgData.data[extIdx] = data[origIdx]; extImgData.data[extIdx+1] = data[origIdx+1];
+                extImgData.data[extIdx+2] = data[origIdx+2]; extImgData.data[extIdx+3] = data[origIdx+3];
+                data[origIdx+3] = 0; 
+            }
+
+            extCtx.putImageData(extImgData, 0, 0);
+            ctx.putImageData(imgData, 0, 0); 
+            spawnInteractable('image', extCanvas.toDataURL(), minX, minY, extW, extH, 'extracted-stroke');
+            return true;
+        }
+
+        canvas.addEventListener('pointerdown', (e) => {
+            document.querySelectorAll('.interactable-element').forEach(el => el.classList.remove('active'));
+
+            if (currentTool === 'select') {
+                const pos = getPointerPos(e);
+                const extracted = autoExtract(pos.x, pos.y);
+                if (extracted) return; 
+
+                isDrawing = true; marqueeStartX = pos.x; marqueeStartY = pos.y;
+                marquee.style.left = marqueeStartX + 'px'; marquee.style.top = marqueeStartY + 'px';
+                marquee.style.width = '0px'; marquee.style.height = '0px';
+                marquee.style.display = 'block'; e.preventDefault(); return;
+            }
+
+            if (currentTool === 'text') {
+                const pos = getPointerPos(e);
+                spawnInteractable('text', '', pos.x, pos.y, 200, 60);
+                setTool('pen');
+                return;
+            }
+
+            isDrawing = true; const pos = getPointerPos(e); lastX = pos.x; lastY = pos.y;
+            ctx.beginPath(); ctx.moveTo(lastX, lastY); ctx.lineTo(lastX, lastY); applyDrawSettings(); ctx.stroke();
+            canvas.style.cursor = 'crosshair'; e.preventDefault(); 
+        });
+
+        canvas.addEventListener('pointermove', (e) => {
+            if (!isDrawing) return;
+            const pos = getPointerPos(e);
+            
+            if (currentTool === 'select') {
+                const x = Math.min(marqueeStartX, pos.x); const y = Math.min(marqueeStartY, pos.y);
+                const w = Math.abs(pos.x - marqueeStartX); const h = Math.abs(pos.y - marqueeStartY);
+                marquee.style.left = x + 'px'; marquee.style.top = y + 'px';
+                marquee.style.width = w + 'px'; marquee.style.height = h + 'px';
+                return;
+            }
+
+            ctx.beginPath(); ctx.moveTo(lastX, lastY); ctx.lineTo(pos.x, pos.y); applyDrawSettings(); ctx.stroke();
+            lastX = pos.x; lastY = pos.y; e.preventDefault();
+        });
+
+        canvas.addEventListener('pointerup', (e) => {
+            if (currentTool === 'select' && isDrawing) {
+                isDrawing = false; marquee.style.display = 'none';
+                const pos = getPointerPos(e);
+                const x = Math.min(marqueeStartX, pos.x); const y = Math.min(marqueeStartY, pos.y);
+                const w = Math.abs(pos.x - marqueeStartX); const h = Math.abs(pos.y - marqueeStartY);
+                if (w > 10 && h > 10) extractSelection({x, y, w, h});
+                return;
+            }
+            isDrawing = false;
+        });
+        canvas.addEventListener('pointerout', () => isDrawing = false);
+
+        function extractSelection(rect) {
+            const extractedData = ctx.getImageData(rect.x, rect.y, rect.w, rect.h);
+            let isEmpty = true;
+            for(let i = 3; i < extractedData.data.length; i += 4) { if(extractedData.data[i] > 0) { isEmpty = false; break; } }
+            if(isEmpty) return;
+
+            const temp = document.createElement('canvas'); temp.width = rect.w; temp.height = rect.h;
+            temp.getContext('2d').putImageData(extractedData, 0, 0);
+            
+            ctx.clearRect(rect.x, rect.y, rect.w, rect.h); saveCurrentPageData();
+            spawnInteractable('image', temp.toDataURL(), rect.x, rect.y, rect.w, rect.h, 'extracted-stroke');
+            setTool('pen'); 
+        }
+
+        function spawnInteractable(type, content, left, top, width, height, extraClass = '') {
+            const wrapper = document.createElement('div');
+            wrapper.className = `interactable-element page-element ${extraClass}`;
+            wrapper.dataset.pageIndex = currentPageIndex; wrapper.dataset.displayType = 'flex';
+            wrapper.style.left = left + 'px'; wrapper.style.top = top + 'px';
+            wrapper.dataset.scale = 1; wrapper.dataset.rotation = 0;
+            wrapper.style.transform = `rotate(0deg) scale(1)`;
+
+            const controls = document.createElement('div'); controls.className = 'element-controls';
+            controls.innerHTML = `<button class="btn-color relative overflow-hidden" title="Recolor"><input type="color" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer" oninput="recolorElement(this, this.value)" onchange="recolorElement(this, this.value)"><i class="fas fa-palette"></i></button><button class="btn-dup" onclick="duplicateElement(this)" title="Duplicate"><i class="fas fa-copy"></i></button><button class="btn-del" onclick="deleteElement(this)" title="Delete"><i class="fas fa-trash"></i></button>`;
+            
+            const contentDiv = document.createElement('div'); contentDiv.className = 'element-content flex items-center justify-center';
+            if (width) contentDiv.style.width = width + 'px'; if (height) contentDiv.style.height = height + 'px';
+            
+            if (type === 'image') { const img = document.createElement('img'); img.src = content; contentDiv.appendChild(img); }
+            else if (type === 'text') { 
+                const txt = document.createElement('div'); 
+                txt.innerHTML = content || 'Type...'; 
+                txt.style.fontFamily = customFontName; txt.style.fontSize = '32px'; txt.style.color = currentColor; 
+                txt.style.width = '100%'; txt.style.height = '100%'; 
+                txt.className = 'outline-none p-2 flex items-center justify-center cursor-text'; 
+                txt.ondblclick = () => { txt.contentEditable = true; txt.focus(); document.execCommand('selectAll', false, null); };
+                txt.onblur = () => { txt.contentEditable = false; window.getSelection().removeAllRanges(); };
+                contentDiv.appendChild(txt); 
+                setTimeout(() => { txt.contentEditable = true; txt.focus(); document.execCommand('selectAll', false, null); }, 10); 
+            }
+            else if (type === 'video') { const vid = document.createElement('video'); vid.src = content; vid.controls = true; vid.style.width = '100%'; vid.style.height = '100%'; vid.onpointerdown = (e) => e.stopPropagation(); contentDiv.appendChild(vid); }
+            else if (type === 'audio') { const aud = document.createElement('audio'); aud.src = content; aud.controls = true; aud.style.width = '100%'; aud.style.marginTop = '20px'; aud.onpointerdown = (e) => e.stopPropagation(); contentDiv.appendChild(aud); }
+
+            const resizer = document.createElement('div'); resizer.className = 'resize-handle'; resizer.innerHTML = '<i class="fas fa-expand-alt text-white text-xs" style="transform: rotate(90deg)"></i>';
+            const rotater = document.createElement('div'); rotater.className = 'rotate-handle'; rotater.innerHTML = '<i class="fas fa-undo text-white text-xs"></i>';
+            
+            wrapper.appendChild(controls); wrapper.appendChild(contentDiv); wrapper.appendChild(resizer); wrapper.appendChild(rotater);
+            boardScaler.appendChild(wrapper); 
+            
+            makeInteractable(wrapper, resizer, rotater);
+            
+            document.querySelectorAll('.interactable-element').forEach(el => el.classList.remove('active'));
+            wrapper.classList.add('active');
+        }
+
+        function deleteElement(btn) { const el = btn.closest('.interactable-element'); if(el) el.remove(); }
+
+        function duplicateElement(btn) {
+            const el = btn.closest('.interactable-element'); if(!el) return;
+            const clone = el.cloneNode(true);
+            clone.style.left = (parseFloat(el.style.left) || 0) + 40 + 'px';
+            clone.style.top = (parseFloat(el.style.top) || 0) + 40 + 'px';
+            clone.classList.remove('active');
+            
+            boardScaler.appendChild(clone);
+            const resizer = clone.querySelector('.resize-handle');
+            const rotater = clone.querySelector('.rotate-handle');
+            makeInteractable(clone, resizer, rotater);
+            
+            const txt = clone.querySelector('div.cursor-text'); 
+            if(txt) {
+                txt.ondblclick = () => { txt.contentEditable = true; txt.focus(); document.execCommand('selectAll', false, null); };
+                txt.onblur = () => { txt.contentEditable = false; window.getSelection().removeAllRanges(); };
+            }
+        }
+
+        function recolorElement(inputEl, color) {
+            const el = inputEl.closest('.interactable-element');
+            if(!el) return;
+            const txt = el.querySelector('div.cursor-text');
+            if(txt) { txt.style.color = color; return; }
+            if(el.classList.contains('extracted-stroke')) {
+                const img = el.querySelector('img');
+                if(img) {
+                    const temp = document.createElement('canvas');
+                    temp.width = img.naturalWidth || img.clientWidth; 
+                    temp.height = img.naturalHeight || img.clientHeight;
+                    const cCtx = temp.getContext('2d');
+                    cCtx.drawImage(img, 0, 0, temp.width, temp.height);
+                    cCtx.globalCompositeOperation = 'source-in';
+                    cCtx.fillStyle = color;
+                    cCtx.fillRect(0, 0, temp.width, temp.height);
+                    img.src = temp.toDataURL('image/png');
+                }
+            }
+        }
+
+        function makeInteractable(wrapper, resizer, rotater) {
+            let p3=0, p4=0;
+
+            wrapper.addEventListener('pointerdown', (e) => {
+                if(e.target.closest('.element-controls') || e.target.closest('.resize-handle') || e.target.closest('.rotate-handle')) return;
+                document.querySelectorAll('.interactable-element').forEach(el => el.classList.remove('active'));
+                wrapper.classList.add('active');
+                wrapper.dataset.prevZ = wrapper.style.zIndex || 40; wrapper.style.zIndex = 1000;
+            });
+
+            wrapper.onpointerdown = (e) => {
+                if (e.target.closest('.element-controls') || e.target.closest('.resize-handle') || e.target.closest('.rotate-handle') || e.target.isContentEditable || e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON') return;
+                e.preventDefault(); e.stopPropagation();
+                p3 = e.clientX; p4 = e.clientY;
+                document.onpointerup = () => { document.onpointerup = null; document.onpointermove = null; wrapper.style.zIndex = wrapper.dataset.prevZ || 40; };
+                document.onpointermove = (e) => {
+                    e.preventDefault();
+                    const deltaX = (e.clientX - p3) / scale; const deltaY = (e.clientY - p4) / scale;
+                    p3 = e.clientX; p4 = e.clientY;
+                    wrapper.style.left = (parseFloat(wrapper.style.left) || 0) + deltaX + "px";
+                    wrapper.style.top = (parseFloat(wrapper.style.top) || 0) + deltaY + "px";
+                };
+            };
+
+            resizer.onpointerdown = (e) => {
+                e.preventDefault(); e.stopPropagation();
+                const rect = wrapper.getBoundingClientRect();
+                const centerX = rect.left + rect.width / 2; const centerY = rect.top + rect.height / 2;
+                const startDist = Math.hypot(e.clientX - centerX, e.clientY - centerY);
+                const startScale = parseFloat(wrapper.dataset.scale || 1);
+
+                document.onpointerup = () => { document.onpointerup = null; document.onpointermove = null; };
+                document.onpointermove = (e) => {
+                    e.preventDefault();
+                    const currentDist = Math.hypot(e.clientX - centerX, e.clientY - centerY);
+                    const newScale = startScale * (currentDist / startDist);
+                    wrapper.dataset.scale = newScale; updateTransform(wrapper);
+                };
+            };
+
+            rotater.onpointerdown = (e) => {
+                e.preventDefault(); e.stopPropagation();
+                const rect = wrapper.getBoundingClientRect();
+                const centerX = rect.left + rect.width / 2; const centerY = rect.top + rect.height / 2;
+
+                document.onpointerup = () => { document.onpointerup = null; document.onpointermove = null; };
+                document.onpointermove = (e) => {
+                    e.preventDefault();
+                    const angle = Math.atan2(e.clientY - centerY, e.clientX - centerX);
+                    wrapper.dataset.rotation = (angle * 180 / Math.PI) + 90;
+                    updateTransform(wrapper);
+                };
+            };
+        }
+
+        function updateTransform(el) {
+            const r = el.dataset.rotation || 0; const s = el.dataset.scale || 1;
+            el.style.transform = `rotate(${r}deg) scale(${s})`;
+        }
+
+        // --- Tools (Text, Media, QR, Stickers, etc) ---
+        function setTool(tool) {
+            currentTool = tool;
+            document.querySelectorAll('#main-toolbar .tool-btn').forEach(btn => btn.classList.remove('active'));
+            document.getElementById(`btn-${tool}`).classList.add('active');
+            
+            if (tool === 'text') canvas.style.cursor = 'text';
+            else if (tool === 'select') canvas.style.cursor = 'crosshair'; 
+            else if (tool === 'eraser') canvas.style.cursor = `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 24 24' fill='%23fce7f3' stroke='%23ec4899' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M20 20H7L3 16c-.5-.5-.5-1.5 0-2L13 4c.5-.5 1.5-.5 2 0l5 5c.5.5.5 1.5 0 2L11 20h9v-2z'></path><path d='M16 15l-7-7'></path></svg>") 3 20, crosshair`;
+            else canvas.style.cursor = `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 24 24' fill='none' stroke='%233b82f6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z'></path></svg>") 2 22, crosshair`;
+        }
+
+        function clearCanvas() {
+            if(confirm('Are you sure you want to clear the whiteboard?')) {
+                ctx.clearRect(0, 0, canvas.width, canvas.height); 
+                document.querySelectorAll('.page-element').forEach(el => { if(parseInt(el.dataset.pageIndex) === currentPageIndex) el.remove(); });
+                saveCurrentPageData();
+            }
+        }
+
+        function zoom(amount) {
+            scale += amount; if (scale < 0.5) scale = 0.5; if (scale > 3) scale = 3;
+            boardScaler.style.transform = `scale(${scale})`;
+        }
+
+        function resetZoom() {
+            scale = 1;
+            boardScaler.style.transform = `scale(${scale})`;
+        }
+
+        function saveLecture() {
+            saveCurrentPageData();
+            const tempCanvas = document.createElement('canvas'); tempCanvas.width = canvas.width; tempCanvas.height = canvas.height;
+            const tCtx = tempCanvas.getContext('2d'); 
+            
+            tCtx.fillStyle = currentBgColor; tCtx.fillRect(0, 0, tempCanvas.width, tempCanvas.height);
+            
+            if(currentPattern === 'lines') {
+                tCtx.strokeStyle = 'rgba(148, 163, 184, 0.4)'; tCtx.lineWidth = 1;
+                for(let i=39; i<tempCanvas.height; i+=40) { tCtx.beginPath(); tCtx.moveTo(0, i); tCtx.lineTo(tempCanvas.width, i); tCtx.stroke(); }
+            } else if (currentPattern === 'grid') {
+                tCtx.strokeStyle = 'rgba(148, 163, 184, 0.2)'; tCtx.lineWidth = 1;
+                for(let i=0; i<tempCanvas.height; i+=40) { tCtx.beginPath(); tCtx.moveTo(0, i); tCtx.lineTo(tempCanvas.width, i); tCtx.stroke(); }
+                for(let i=0; i<tempCanvas.width; i+=40) { tCtx.beginPath(); tCtx.moveTo(i, 0); tCtx.lineTo(i, tempCanvas.height); tCtx.stroke(); }
+            } else if (currentPattern === 'brb') {
+                tCtx.lineWidth = 2;
+                for(let i=0; i<tempCanvas.height; i+=160) {
+                    tCtx.strokeStyle = 'rgba(59,130,246,0.6)'; tCtx.beginPath(); tCtx.moveTo(0, i+39); tCtx.lineTo(tempCanvas.width, i+39); tCtx.stroke();
+                    tCtx.strokeStyle = 'rgba(239,68,68,0.6)'; tCtx.beginPath(); tCtx.moveTo(0, i+79); tCtx.lineTo(tempCanvas.width, i+79); tCtx.stroke();
+                    tCtx.strokeStyle = 'rgba(59,130,246,0.6)'; tCtx.beginPath(); tCtx.moveTo(0, i+119); tCtx.lineTo(tempCanvas.width, i+119); tCtx.stroke();
+                }
+            }
+
+            if(currentBrightness !== 100) tCtx.filter = `brightness(${currentBrightness}%)`;
+            
+            const img = new Image();
+            img.onload = () => {
+                tCtx.drawImage(img, 0, 0); tCtx.filter = 'none'; 
+                const link = document.createElement('a'); link.download = `Lecture_Board_Page${currentPageIndex + 1}_${new Date().getTime()}.png`;
+                link.href = tempCanvas.toDataURL('image/png'); link.click();
+            };
+            img.src = pages[currentPageIndex].dataURL || canvas.toDataURL();
+        }
+
+        function spawnWritingLines() {
+            const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="160">
+                <line x1="0" y1="30" x2="1000" y2="30" stroke="#3b82f6" stroke-width="6"/>
+                <line x1="0" y1="80" x2="1000" y2="80" stroke="#ef4444" stroke-width="6" stroke-dasharray="16, 16"/>
+                <line x1="0" y1="130" x2="1000" y2="130" stroke="#3b82f6" stroke-width="6"/>
+            </svg>`;
+            const encoded = "data:image/svg+xml;base64," + btoa(svg);
+            spawnInteractable('image', encoded, 100, 150, 600, 96);
+        }
+
+        function initStickers() {
+            const grid = document.getElementById('sticker-grid');
+            const emojis = ['⭐','👍','❤️','🔥','💯','🎉','🏆','💡','✅','✨','🎈','📚','✏️','🎨','🚀','🌟','😊','👏','🍎','🌍'];
+            emojis.forEach(e => {
+                const btn = document.createElement('button'); btn.className = "hover:scale-125 transition-transform cursor-pointer pb-2"; btn.textContent = e;
+                btn.onclick = () => spawnInteractable('text', e, 200, 200, null, null);
+                grid.appendChild(btn);
+            });
+        }
+
+        function generateQR() {
+            const txt = document.getElementById('qrInput').value; if(!txt) return;
+            const qrc = document.getElementById('qrTemp'); qrc.innerHTML = '';
+            new QRCode(qrc, { text: txt, width: 256, height: 256 });
+            setTimeout(() => {
+                const img = qrc.querySelector('img');
+                if(img) spawnInteractable('image', img.src, 200, 200, 150, 150, 'bg-white p-2'); 
+            }, 100);
+        }
+
+        document.getElementById('fontUpload').addEventListener('change', (e) => {
+            const file = e.target.files[0]; if (!file) return; const url = URL.createObjectURL(file);
+            const fontName = 'CustomFont_' + new Date().getTime(); const newFont = new FontFace(fontName, `url(${url})`);
+            newFont.load().then(font => { document.fonts.add(font); customFontName = fontName; alert('Font uploaded! Use text tool.'); setTool('text'); }).catch(err => { alert('Error loading font.'); });
+        });
+
+        document.getElementById('mediaUpload').addEventListener('change', (e) => {
+            const file = e.target.files[0]; if (!file) return; const url = URL.createObjectURL(file);
+            const type = file.type.split('/')[0];
+            const w = type === 'audio' ? 300 : 400; const h = type === 'audio' ? 80 : 300;
+            spawnInteractable(type, url, 200, 100, w, h);
+        });
+
+        window.addEventListener('paste', (e) => {
+            const items = (e.clipboardData || e.originalEvent.clipboardData).items;
+            for (let index in items) {
+                if (items[index].kind === 'file' && items[index].type.startsWith('image/')) {
+                    const url = URL.createObjectURL(items[index].getAsFile());
+                    spawnInteractable('image', url, 100, 100, 300, 300);
+                }
+            }
+        });
+
+        // --- Widget Toggling & Dragging ---
+        function toggleWidget(id) { const el = document.getElementById(id); el.style.display = el.style.display === 'flex' ? 'none' : 'flex'; }
+        document.querySelectorAll('.widget').forEach(widget => {
+            const header = widget.querySelector('.widget-header');
+            let p1=0, p2=0, p3=0, p4=0;
+            header.onpointerdown = (e) => {
+                e.preventDefault(); p3 = e.clientX; p4 = e.clientY;
+                document.onpointerup = () => { document.onpointerup = null; document.onpointermove = null; };
+                document.onpointermove = (e) => { e.preventDefault(); p1 = p3 - e.clientX; p2 = p4 - e.clientY; p3 = e.clientX; p4 = e.clientY; widget.style.top = (widget.offsetTop - p2) + "px"; widget.style.left = (widget.offsetLeft - p1) + "px"; };
+            };
+        });
+
+        // --- Calendar Logic ---
+        function loadCalendarNotes() {
+            const saved = localStorage.getItem('whiteboard_calendar_notes');
+            if (saved) { try { calendarNotes = JSON.parse(saved); } catch(e) { calendarNotes = {}; } }
+        }
+
+        function saveCalendarNotes() {
+            localStorage.setItem('whiteboard_calendar_notes', JSON.stringify(calendarNotes));
+        }
+
+        function initCalendar() {
+            loadCalendarNotes();
+            renderCalendar(calYear, calMonth);
+            document.getElementById('calNoteInput').addEventListener('input', (e) => {
+                if (selectedCalDate) {
+                    calendarNotes[selectedCalDate] = e.target.value;
+                    saveCalendarNotes();
+                    const dot = document.querySelector(`#cal-day-${selectedCalDate} .cal-dot`);
+                    if (dot) {
+                        if (e.target.value.trim() !== '') { dot.classList.add('bg-red-500'); dot.classList.remove('bg-transparent'); } 
+                        else { dot.classList.remove('bg-red-500'); dot.classList.add('bg-transparent'); }
+                    }
+                }
+            });
+        }
+        
+        function changeMonth(dir) {
+            calMonth += dir; if(calMonth<0) { calMonth=11; calYear--; } else if(calMonth>11) { calMonth=0; calYear++; }
+            renderCalendar(calYear, calMonth);
+        }
+        
+        function renderCalendar(year, month) {
+            const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+            document.getElementById('calMonthYear').textContent = `${months[month]} ${year}`;
+            const daysDiv = document.getElementById('calDays'); daysDiv.innerHTML = '';
+            const firstDay = new Date(year, month, 1).getDay(); const daysInMonth = new Date(year, month+1, 0).getDate();
+            for(let i=0; i<firstDay; i++) daysDiv.innerHTML += `<div></div>`;
+            for(let i=1; i<=daysInMonth; i++) {
+                const dateKey = `${year}-${month}-${i}`;
+                const isToday = i === new Date().getDate() && month === new Date().getMonth() && year === new Date().getFullYear();
+                const isSelected = selectedCalDate === dateKey;
+                const hasNote = calendarNotes[dateKey] && calendarNotes[dateKey].trim() !== '';
+                
+                let classes = 'rounded flex flex-col items-center justify-center h-10 cursor-pointer transition-all ';
+                if(isSelected) classes += 'bg-yellow-200 border border-yellow-400 text-yellow-900 font-bold shadow-inner ';
+                else if(isToday) classes += 'bg-blue-500 text-white font-bold shadow-md hover:bg-blue-600 ';
+                else classes += 'bg-slate-50 hover:bg-slate-200 text-slate-700 border border-transparent ';
+
+                const dotColor = hasNote ? (isToday && !isSelected ? 'bg-white' : 'bg-red-500') : 'bg-transparent';
+                
+                daysDiv.innerHTML += `<div id="cal-day-${dateKey}" class="${classes}" onclick="selectCalDate(${year}, ${month}, ${i})">
+                    <span class="leading-none mt-1">${i}</span>
+                    <div class="cal-dot w-1.5 h-1.5 rounded-full ${dotColor} mt-1 transition-colors"></div>
+                </div>`;
+            }
+        }
+
+        function selectCalDate(year, month, day) {
+            selectedCalDate = `${year}-${month}-${day}`;
+            renderCalendar(year, month);
+            const area = document.getElementById('calNoteArea'); const dateLabel = document.getElementById('calNoteDate'); const input = document.getElementById('calNoteInput');
+            area.classList.remove('hidden'); dateLabel.textContent = `Notes for ${month + 1}/${day}/${year}`;
+            input.value = calendarNotes[selectedCalDate] || ''; input.focus();
+        }
+
+        // --- Dice Logic ---
+        function rollDice() {
+            const dice = ['one','two','three','four','five','six']; const icon = document.getElementById('diceIcon'); const wrapper = document.getElementById('diceWrapper');
+            let rolls = 0;
+            const interval = setInterval(() => {
+                icon.className = `fas fa-dice-${dice[Math.floor(Math.random()*6)]} text-[160px] text-white relative z-10 drop-shadow-2xl`;
+                wrapper.style.transform = `rotate(${Math.random()*360}deg)`; playBeep(200 + Math.random() * 150, 0.05, 'square'); rolls++;
+                if(rolls > 15) { 
+                    clearInterval(interval); const final = Math.floor(Math.random()*6); 
+                    icon.className = `fas fa-dice-${dice[final]} text-[160px] text-white relative z-10 drop-shadow-2xl`; wrapper.style.transform = 'rotate(0deg)'; 
+                    playBeep(523.25, 0.1, 'sine'); setTimeout(() => playBeep(659.25, 0.2, 'sine'), 100); setTimeout(() => playBeep(783.99, 0.4, 'sine'), 200);
+                }
+            }, 50);
+        }
+
+        // --- Group Maker Logic ---
+        function makeGroups() {
+            const names = document.getElementById('groupNames').value.split(/[\n,]+/).map(n=>n.trim()).filter(n=>n);
+            const numGroups = parseInt(document.getElementById('groupCount').value) || 2;
+            if(names.length===0) return;
+            for(let i = names.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [names[i], names[j]] = [names[j], names[i]]; }
+            const groups = Array.from({length: numGroups}, () => []);
+            names.forEach((name, i) => groups[i % numGroups].push(name));
+            document.getElementById('groupResult').innerHTML = groups.map((g, i) => `<div class="mb-2"><b class="text-green-600">Group ${i+1}:</b> ${g.join(', ')}</div>`).join('');
+        }
+
+        // --- Poll Logic ---
+        function startPoll() {
+            const q = document.getElementById('pollQ').value; const o1 = document.getElementById('pollOpt1').value || 'Option 1'; const o2 = document.getElementById('pollOpt2').value || 'Option 2';
+            if(!q) return;
+            document.getElementById('pollSetup').classList.add('hidden'); document.getElementById('pollActive').classList.remove('hidden'); document.getElementById('pollActiveQ').textContent = q;
+            pollData = { opt1: 0, opt2: 0, n1: o1, n2: o2 }; renderPoll();
+        }
+        function votePoll(opt) { pollData[opt]++; renderPoll(); }
+        function renderPoll() {
+            const total = pollData.opt1 + pollData.opt2 || 1; 
+            const p1 = Math.round((pollData.opt1 / total)*100); const p2 = Math.round((pollData.opt2 / total)*100);
+            document.getElementById('pollBars').innerHTML = `<div class="mb-3 cursor-pointer group" onclick="votePoll('opt1')"><div class="flex justify-between text-xs font-bold mb-1 group-hover:text-purple-600"><span>${pollData.n1}</span><span>${pollData.opt1} votes (${p1}%)</span></div><div class="w-full bg-slate-200 rounded-full h-4"><div class="bg-purple-500 h-4 rounded-full transition-all duration-300" style="width: ${p1}%"></div></div></div><div class="cursor-pointer group" onclick="votePoll('opt2')"><div class="flex justify-between text-xs font-bold mb-1 group-hover:text-pink-600"><span>${pollData.n2}</span><span>${pollData.opt2} votes (${p2}%)</span></div><div class="w-full bg-slate-200 rounded-full h-4"><div class="bg-pink-500 h-4 rounded-full transition-all duration-300" style="width: ${p2}%"></div></div></div>`;
+        }
+        function resetPoll() { document.getElementById('pollActive').classList.add('hidden'); document.getElementById('pollSetup').classList.remove('hidden'); }
+
+        // --- Multi-Timer Logic (Countdown, Visual, Stopwatch) ---
+        function switchTimerTab(tab) {
+            ['cd','vis','sw'].forEach(t => { document.getElementById(`tab-btn-${t}`).classList.remove('active'); document.getElementById(`tab-${t}`).classList.add('hidden'); });
+            document.getElementById(`tab-btn-${tab}`).classList.add('active'); document.getElementById(`tab-${tab}`).classList.remove('hidden'); document.getElementById(`tab-${tab}`).classList.add(tab==='vis'?'flex':'block');
+        }
+
+        function updateTimerDisplay(m, s) { document.getElementById('timerMin').value = m.toString().padStart(2, '0'); document.getElementById('timerSec').value = s.toString().padStart(2, '0'); }
+        function startTimer() {
+            if (timerRunning) return; timerRunning = true;
+            timerInterval = setInterval(() => {
+                let m = parseInt(document.getElementById('timerMin').value); let s = parseInt(document.getElementById('timerSec').value);
+                if (s === 0) { if (m === 0) { clearInterval(timerInterval); timerRunning = false; playBeep(400, 1); alert("Time's up!"); return; } m--; s = 59; } else s--;
+                updateTimerDisplay(m, s);
+            }, 1000);
+        }
+        function pauseTimer() { clearInterval(timerInterval); timerRunning = false; }
+        function resetTimer() { pauseTimer(); updateTimerDisplay(5, 0); }
+
+        function updateVisCircle() {
+            const circle = document.getElementById('visCircle'); const txt = document.getElementById('visText');
+            const pct = visCurrentSecs / visTotalSecs; circle.style.strokeDashoffset = 283 - (pct * 283);
+            const m = Math.floor(visCurrentSecs / 60); const s = visCurrentSecs % 60; txt.textContent = `${m}:${s.toString().padStart(2,'0')}`;
+        }
+        function startVisTimer() {
+            if(visRunning) return; 
+            if(visCurrentSecs === 0) { visTotalSecs = visCurrentSecs = parseInt(document.getElementById('visMin').value) * 60; }
+            if(visTotalSecs <= 0) return;
+            visRunning = true; updateVisCircle();
+            visInterval = setInterval(() => {
+                visCurrentSecs--; updateVisCircle();
+                if(visCurrentSecs <= 0) { clearInterval(visInterval); visRunning = false; playBeep(500, 1.5); alert("Time's up!"); }
+            }, 1000);
+        }
+        function resetVisTimer() { clearInterval(visInterval); visRunning = false; visCurrentSecs = 0; document.getElementById('visCircle').style.strokeDashoffset = 0; document.getElementById('visText').textContent = "0:00"; }
+
+        function updateSw() {
+            const h = Math.floor(swSecs / 3600); const m = Math.floor((swSecs % 3600) / 60); const s = swSecs % 60;
+            document.getElementById('swDisplay').textContent = `${h.toString().padStart(2,'0')}:${m.toString().padStart(2,'0')}:${s.toString().padStart(2,'0')}`;
+        }
+        function startSw() { if(swRunning) return; swRunning = true; swInterval = setInterval(() => { swSecs++; updateSw(); }, 1000); }
+        function pauseSw() { clearInterval(swInterval); swRunning = false; }
+        function resetSw() { pauseSw(); swSecs = 0; updateSw(); }
+
+        // --- Name Picker Sound Logic ---
+        function playBeep(freq, duration, type = 'sine') {
+            try {
+                if(!pickerAudioCtx) pickerAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                if(pickerAudioCtx.state === 'suspended') pickerAudioCtx.resume();
+                const osc = pickerAudioCtx.createOscillator(); const gain = pickerAudioCtx.createGain();
+                osc.type = type; osc.frequency.setValueAtTime(freq, pickerAudioCtx.currentTime);
+                gain.gain.setValueAtTime(0.1, pickerAudioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, pickerAudioCtx.currentTime + duration);
+                osc.connect(gain); gain.connect(pickerAudioCtx.destination); osc.start(); osc.stop(pickerAudioCtx.currentTime + duration);
+            } catch(e) {}
+        }
+        function spinPicker() {
+            const input = document.getElementById('pickerNames').value; if(!input.trim()) return;
+            const names = input.split(/[\n,]+/).map(n => n.trim()).filter(n => n); if(names.length === 0) return;
+            const resultEl = document.getElementById('pickerResult'); let spins = 0, maxSpins = 20;
+            const interval = setInterval(() => {
+                resultEl.textContent = names[Math.floor(Math.random() * names.length)]; playBeep(600 + (spins * 20), 0.1); spins++;
+                if (spins >= maxSpins) { clearInterval(interval); resultEl.textContent = "🎉 " + names[Math.floor(Math.random() * names.length)] + " 🎉"; resultEl.style.color = '#10b981'; setTimeout(() => resultEl.style.color = '#2563eb', 1000); setTimeout(() => playBeep(523.25, 0.2), 0); setTimeout(() => playBeep(659.25, 0.2), 150); setTimeout(() => playBeep(783.99, 0.4), 300); }
+            }, 100);
+        }
+
+        // --- Translation & Keyboard Logic ---
+        async function translateText(langpair) {
+            const text = document.getElementById('transInput').value.trim(); if(!text) return;
+            const outputEl = document.getElementById('transOutput'); outputEl.textContent = "Translating...";
+            try { const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${langpair}`); const data = await res.json(); outputEl.textContent = (data && data.responseData) ? data.responseData.translatedText : "Translation failed."; } catch (err) { outputEl.textContent = "Error."; }
+        }
+        function renderKeyboard() {
+            const container = document.getElementById('kb-rows'); container.innerHTML = '';
+            kbLayout.forEach(row => {
+                const rowDiv = document.createElement('div'); rowDiv.className = 'key-row';
+                row.forEach(key => { const displayKey = kbShift ? key.toUpperCase() : key; const btn = document.createElement('div'); btn.className = 'key'; btn.textContent = displayKey; btn.onclick = () => kbType(displayKey); rowDiv.appendChild(btn); }); container.appendChild(rowDiv);
+            });
+        }
+        function toggleKeyboard() { const kb = document.getElementById('keyboard'); kb.style.display = kb.style.display === 'block' ? 'none' : 'block'; renderKeyboard(); }
+        function kbType(char) { const input = document.getElementById('transInput'); input.value += char; input.focus(); }
+        function kbAction(action) { const input = document.getElementById('transInput'); if (action === 'backspace') input.value = input.value.slice(0, -1); else if (action === 'shift') { kbShift = !kbShift; renderKeyboard(); } input.focus(); }
+
+        // --- Modals Logic ---
+        function openModal(id) {
+            document.getElementById('modal-overlay').classList.add('active'); document.getElementById(id).classList.add('active');
+            if(id === 'exportModal' && currentDocId) {
+                const currentDoc = uploadedDocs.find(d => d.id === currentDocId);
+                const nameWithoutExt = currentDoc.name.substring(0, currentDoc.name.lastIndexOf('.')) || currentDoc.name;
+                document.getElementById('exportFilename').value = nameWithoutExt + '_Annotated';
+            }
+        }
+        function closeModal(id) { document.getElementById('modal-overlay').classList.remove('active'); document.getElementById(id).classList.remove('active'); }
+
+        // --- Document Viewer Logic ---
+        function savePdfAnnotations() {
+            if (currentDocId && !document.getElementById('pdf-wrapper').classList.contains('hidden')) {
+                if (!pdfAnnotations[currentDocId]) pdfAnnotations[currentDocId] = {};
+                pdfAnnotations[currentDocId][pageNum] = pdfOverlayCanvas.toDataURL();
+            }
+        }
+
+        function toggleDocViewer() {
+            const viewer = document.getElementById('doc-viewer');
+            if (viewer.classList.contains('hidden')) viewer.classList.remove('hidden');
+            else { savePdfAnnotations(); viewer.classList.add('hidden'); }
+        }
+
+        function fileToBase64(file) { return new Promise((resolve, reject) => { const reader = new FileReader(); reader.readAsDataURL(file); reader.onload = () => resolve(reader.result); reader.onerror = error => reject(error); }); }
+        function base64ToFile(base64, filename) { const arr = base64.split(','); const mime = arr[0].match(/:(.*?);/)[1]; const bstr = atob(arr[1]); let n = bstr.length; const u8arr = new Uint8Array(n); while(n--) u8arr[n] = bstr.charCodeAt(n); return new File([u8arr], filename, {type:mime}); }
+
+        document.getElementById('docUpload').addEventListener('change', async (e) => {
+            const file = e.target.files[0]; if (!file) return;
+            const fileExt = file.name.split('.').pop().toLowerCase();
+            
+            if (fileExt === 'wbproj') {
+                const reader = new FileReader();
+                reader.onload = function(evt) {
+                    try {
+                        const projectData = JSON.parse(evt.target.result);
+                        const pdfFile = base64ToFile(projectData.pdfBase64, projectData.originalName);
+                        const newId = Date.now();
+                        uploadedDocs.push({ id: newId, name: projectData.projectName + '.pdf', type: 'pdf', url: URL.createObjectURL(pdfFile), file: pdfFile });
+                        pdfAnnotations[newId] = projectData.annotations || {}; viewDoc(newId);
+                    } catch(err) { alert('Error loading project file.'); }
+                }; reader.readAsText(file);
+            } else {
+                const doc = { id: Date.now(), name: file.name, type: fileExt, url: URL.createObjectURL(file), file: file };
+                uploadedDocs.push(doc); viewDoc(doc.id); 
+            }
+            e.target.value = '';
+        });
+
+        function renderDocList() {
+            const list = document.getElementById('doc-list'); list.innerHTML = '';
+            uploadedDocs.forEach(doc => {
+                const el = document.createElement('div');
+                let icon = 'fa-file', color = 'text-gray-500';
+                if(doc.type === 'pdf') { icon = 'fa-file-pdf'; color = 'text-red-500'; } else if(['doc', 'docx'].includes(doc.type)) { icon = 'fa-file-word'; color = 'text-blue-600'; } else if(['xls', 'xlsx', 'csv'].includes(doc.type)) { icon = 'fa-file-excel'; color = 'text-green-600'; } else if(['ppt', 'pptx'].includes(doc.type)) { icon = 'fa-file-powerpoint'; color = 'text-orange-500'; } else if(doc.type === 'txt') { icon = 'fa-file-alt'; color = 'text-gray-600'; }
+                const activeClasses = doc.id === currentDocId ? 'border-blue-400 bg-blue-50 shadow-md' : 'border-gray-200 bg-white hover:border-blue-400 hover:shadow-md';
+                el.className = `p-3 border rounded-lg cursor-pointer transition-all shadow-sm flex items-center gap-3 group ${activeClasses}`;
+                el.innerHTML = `<div class="w-8 h-8 rounded bg-gray-50 flex items-center justify-center group-hover:bg-blue-50 transition-colors"><i class="fas ${icon} ${color} text-lg"></i></div><span class="truncate text-sm font-medium text-slate-700 flex-1">${doc.name}</span>`;
+                el.onclick = () => viewDoc(doc.id); list.appendChild(el);
+            });
+        }
+
+        function viewDoc(id) {
+            if (currentDocId === id) return;
+            if (currentDocId) {
+                savePdfAnnotations(); const oldDoc = uploadedDocs.find(d => d.id === currentDocId);
+                if (oldDoc && oldDoc.type === 'pdf') { oldDoc.lastPage = pageNum; oldDoc.lastScale = pdfScale; }
+            }
+
+            const doc = uploadedDocs.find(d => d.id === id); if(!doc) return;
+            currentDocId = id; if (!pdfAnnotations[currentDocId]) pdfAnnotations[currentDocId] = {};
+            renderDocList(); 
+
+            const renderArea = document.getElementById('doc-render-area'); const pdfWrapper = document.getElementById('pdf-wrapper'); const nonPdfRender = document.getElementById('non-pdf-render'); const placeholder = document.getElementById('doc-placeholder'); const unsupported = document.getElementById('doc-unsupported'); const pdfControls = document.getElementById('pdf-controls');
+            placeholder.classList.add('hidden'); pdfControls.classList.add('hidden'); pdfWrapper.classList.add('hidden'); nonPdfRender.classList.add('hidden'); nonPdfRender.innerHTML = '';
+            
+            if (['pdf', 'txt', 'jpg', 'jpeg', 'png', 'gif'].includes(doc.type)) {
+                unsupported.classList.add('hidden'); renderArea.classList.remove('hidden');
+                if (doc.type === 'pdf') {
+                    pdfControls.classList.remove('hidden'); pdfWrapper.classList.remove('hidden');
+                    const reader = new FileReader();
+                    reader.onload = function(e) {
+                        pdfjsLib.getDocument({ data: new Uint8Array(e.target.result) }).promise.then(function(pdfDoc_) {
+                            pdfDoc = pdfDoc_; document.getElementById('page_count').textContent = pdfDoc.numPages;
+                            pageNum = doc.lastPage || 1; pdfScale = doc.lastScale || 1.25; renderPdfPage(pageNum);
+                        }).catch(err => { nonPdfRender.innerHTML = `<div class="text-red-500 font-bold p-4">Error: ${err.message || 'Unknown error'}</div>`; nonPdfRender.classList.remove('hidden'); pdfWrapper.classList.add('hidden'); });
+                    }; reader.readAsArrayBuffer(doc.file);
+                } else if (doc.type === 'txt') {
+                    nonPdfRender.classList.remove('hidden'); const reader = new FileReader();
+                    reader.onload = function(e) { nonPdfRender.innerHTML = `<div class="w-full max-w-4xl bg-white shadow-lg p-8 text-left rounded border border-gray-200"><pre class="whitespace-pre-wrap font-sans text-slate-700 text-sm leading-relaxed">${e.target.result}</pre></div>`; }; reader.readAsText(doc.file);
+                } else if (['jpg', 'jpeg', 'png', 'gif'].includes(doc.type)) { nonPdfRender.classList.remove('hidden'); nonPdfRender.innerHTML = `<img src="${doc.url}" class="max-w-full max-h-full shadow-lg rounded object-contain" />`; }
+            } else { renderArea.classList.add('hidden'); unsupported.classList.remove('hidden'); }
+        }
+
+        // --- PDF Control Logic ---
+        function renderPdfPage(num) {
+            pageRendering = true;
+            pdfDoc.getPage(num).then(function(page) {
+                const viewport = page.getViewport({scale: pdfScale});
+                pdfBaseCanvas.height = viewport.height; pdfBaseCanvas.width = viewport.width;
+                pdfOverlayCanvas.height = viewport.height; pdfOverlayCanvas.width = viewport.width;
+                pdfOverlayCtx.clearRect(0, 0, viewport.width, viewport.height);
+                const renderTask = page.render({ canvasContext: pdfCtx, viewport: viewport });
+                renderTask.promise.then(function() {
+                    pageRendering = false;
+                    if (pdfAnnotations[currentDocId] && pdfAnnotations[currentDocId][num]) {
+                        const img = new Image();
+                        img.onload = () => { pdfOverlayCtx.globalCompositeOperation = 'source-over'; pdfOverlayCtx.globalAlpha = 1; pdfOverlayCtx.drawImage(img, 0, 0, pdfOverlayCanvas.width, pdfOverlayCanvas.height); };
+                        img.src = pdfAnnotations[currentDocId][num];
+                    }
+                    if (pageNumPending !== null) { renderPdfPage(pageNumPending); pageNumPending = null; }
+                });
+            });
+            document.getElementById('page_num').textContent = num; document.getElementById('zoom_val').textContent = Math.round(pdfScale * 100 / 1.25) + '%';
+        }
+
+        function queueRenderPage(num) { if (pageRendering) pageNumPending = num; else renderPdfPage(num); }
+        function onPrevPage() { if (pageNum <= 1) return; savePdfAnnotations(); pageNum--; queueRenderPage(pageNum); }
+        function onNextPage() { if (pageNum >= pdfDoc.numPages) return; savePdfAnnotations(); pageNum++; queueRenderPage(pageNum); }
+        function onZoomIn() { savePdfAnnotations(); pdfScale += 0.25; queueRenderPage(pageNum); }
+        function onZoomOut() { if (pdfScale <= 0.5) return; savePdfAnnotations(); pdfScale -= 0.25; queueRenderPage(pageNum); }
+
+        function setPdfTool(tool) {
+            currentPdfTool = tool;
+            document.querySelectorAll('#pdf-controls .tool-active-hl').forEach(el => el.classList.remove('bg-blue-200', 'text-blue-700'));
+            if(tool !== 'none') document.getElementById(tool === 'magnifier' ? 'btn-pdf-mag' : `btn-pdf-${tool}`).classList.add('bg-blue-200', 'text-blue-700');
+            document.getElementById('magnifier-glass').style.display = 'none';
+            if (tool === 'magnifier') pdfOverlayCanvas.style.cursor = 'none';
+            else if (tool === 'eraser') pdfOverlayCanvas.style.cursor = `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 24 24' fill='%23fce7f3' stroke='%23ec4899' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M20 20H7L3 16c-.5-.5-.5-1.5 0-2L13 4c.5-.5 1.5-.5 2 0l5 5c.5.5.5 1.5 0 2L11 20h9v-2z'></path><path d='M16 15l-7-7'></path></svg>") 3 20, crosshair`;
+            else if (tool === 'highlight') pdfOverlayCanvas.style.cursor = `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 24 24' fill='none' stroke='%23eab308' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M9 11l-6 6v3h9l3-3'></path><path d='M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4'></path></svg>") 2 22, crosshair`;
+            else if (tool === 'pen') pdfOverlayCanvas.style.cursor = `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 24 24' fill='none' stroke='%233b82f6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z'></path></svg>") 2 22, crosshair`;
+            else pdfOverlayCanvas.style.cursor = 'default';
+        }
+
+        function updatePdfPenSettings() { pdfPenColor = document.getElementById('pdf-color').value; pdfPenSize = parseInt(document.getElementById('pdf-size').value); pdfPenOpacity = parseFloat(document.getElementById('pdf-opacity').value); }
+        function getPdfPointerPos(e) { const rect = pdfOverlayCanvas.getBoundingClientRect(); return { x: (e.clientX - rect.left) * (pdfOverlayCanvas.width / rect.width), y: (e.clientY - rect.top) * (pdfOverlayCanvas.height / rect.height) }; }
+
+        function setupPdfContext() {
+            pdfOverlayCtx.lineCap = 'round'; pdfOverlayCtx.lineJoin = 'round';
+            if (currentPdfTool === 'eraser') { pdfOverlayCtx.globalCompositeOperation = 'destination-out'; pdfOverlayCtx.lineWidth = pdfPenSize * 5; pdfOverlayCtx.globalAlpha = 1; }
+            else if (currentPdfTool === 'highlight') { pdfOverlayCtx.globalCompositeOperation = 'multiply'; pdfOverlayCtx.strokeStyle = pdfPenColor; pdfOverlayCtx.lineWidth = pdfPenSize * 6; pdfOverlayCtx.globalAlpha = pdfPenOpacity * 0.4; }
+            else { pdfOverlayCtx.globalCompositeOperation = 'source-over'; pdfOverlayCtx.strokeStyle = pdfPenColor; pdfOverlayCtx.lineWidth = pdfPenSize; pdfOverlayCtx.globalAlpha = pdfPenOpacity; }
+        }
+
+        function handleMagnifier(e) {
+            const mag = document.getElementById('magnifier-glass'), rect = pdfOverlayCanvas.getBoundingClientRect(), x = (e.clientX - rect.left), y = (e.clientY - rect.top);
+            mag.style.left = (x - 75) + 'px'; mag.style.top = (y - 75) + 'px'; mag.style.display = 'block';
+            const cx = x * (pdfOverlayCanvas.width / rect.width), cy = y * (pdfOverlayCanvas.height / rect.height), magCtx = mag.getContext('2d');
+            magCtx.clearRect(0,0,150,150); magCtx.save(); magCtx.beginPath(); magCtx.arc(75, 75, 75, 0, Math.PI * 2); magCtx.clip(); magCtx.fillStyle = '#ffffff'; magCtx.fillRect(0,0,150,150);
+            const zoom = 2, sWidth = 150 / zoom, sHeight = 150 / zoom, sx = cx - sWidth/2, sy = cy - sHeight/2;
+            magCtx.drawImage(pdfBaseCanvas, sx, sy, sWidth, sHeight, 0, 0, 150, 150); magCtx.drawImage(pdfOverlayCanvas, sx, sy, sWidth, sHeight, 0, 0, 150, 150); magCtx.restore();
+        }
+
+        pdfOverlayCanvas.addEventListener('pointerdown', (e) => {
+            if (currentPdfTool === 'none' || currentPdfTool === 'magnifier') return;
+            isPdfDrawing = true; const pos = getPdfPointerPos(e); pdfLastX = pos.x; pdfLastY = pos.y;
+            pdfOverlayCtx.beginPath(); pdfOverlayCtx.moveTo(pdfLastX, pdfLastY); pdfOverlayCtx.lineTo(pdfLastX, pdfLastY); setupPdfContext(); pdfOverlayCtx.stroke(); e.preventDefault();
+        });
+
+        pdfOverlayCanvas.addEventListener('pointermove', (e) => {
+            if (currentPdfTool === 'magnifier') { handleMagnifier(e); return; }
+            if (!isPdfDrawing) return;
+            const pos = getPdfPointerPos(e); pdfOverlayCtx.beginPath(); pdfOverlayCtx.moveTo(pdfLastX, pdfLastY); pdfOverlayCtx.lineTo(pos.x, pos.y); setupPdfContext(); pdfOverlayCtx.stroke(); pdfLastX = pos.x; pdfLastY = pos.y; e.preventDefault();
+        });
+
+        function finishPdfDraw() { if (isPdfDrawing) { isPdfDrawing = false; savePdfAnnotations(); } }
+        pdfOverlayCanvas.addEventListener('pointerup', finishPdfDraw);
+        pdfOverlayCanvas.addEventListener('pointerout', (e) => { finishPdfDraw(); document.getElementById('magnifier-glass').style.display = 'none'; });
+
+        // --- Advanced Save, Print, & Export Features ---
+        function saveCurrentPdfPage() {
+            if(!currentDocId) return; finishPdfDraw(); 
+            const tempCanvas = document.createElement('canvas'); tempCanvas.width = pdfBaseCanvas.width; tempCanvas.height = pdfBaseCanvas.height; const tCtx = tempCanvas.getContext('2d');
+            tCtx.drawImage(pdfBaseCanvas, 0, 0); tCtx.drawImage(pdfOverlayCanvas, 0, 0);
+            const link = document.createElement('a'); link.download = `${uploadedDocs.find(d => d.id === currentDocId).name}_Page${pageNum}.png`; link.href = tempCanvas.toDataURL('image/png'); link.click();
+        }
+
+        function executePrint() {
+            if(!currentDocId) return; finishPdfDraw(); const size = document.getElementById('printPaperSize').value; closeModal('printModal');
+            const tempCanvas = document.createElement('canvas'); tempCanvas.width = pdfBaseCanvas.width; tempCanvas.height = pdfBaseCanvas.height; const tCtx = tempCanvas.getContext('2d');
+            tCtx.drawImage(pdfBaseCanvas, 0, 0); tCtx.drawImage(pdfOverlayCanvas, 0, 0);
+            const imgData = tempCanvas.toDataURL('image/jpeg', 1.0), printIframe = document.createElement('iframe'); printIframe.style.position = 'absolute'; printIframe.style.top = '-1000px'; document.body.appendChild(printIframe);
+            const pDoc = printIframe.contentWindow.document; pDoc.open();
+            pDoc.write(`<html><head><title>Print Page</title><style>@page { size: ${size} portrait; margin: 0; } body { margin: 0; display: flex; justify-content: center; align-items: center; height: 100vh; background: white; } img { max-width: 100%; max-height: 100%; object-fit: contain; }</style></head><body><img src="${imgData}" /></body></html>`);
+            pDoc.close(); printIframe.contentWindow.focus(); setTimeout(() => { printIframe.contentWindow.print(); document.body.removeChild(printIframe); }, 500);
+        }
+
+        async function executeExport() {
+            if(!currentDocId) return; finishPdfDraw(); 
+            const exportName = document.getElementById('exportFilename').value || 'Annotated_Project'; closeModal('exportModal');
+            const currentDoc = uploadedDocs.find(d => d.id === currentDocId);
+            if(currentDoc.type !== 'pdf') { alert("Only PDF documents can be exported as interactive projects."); return; }
+            const pdfBase64 = await fileToBase64(currentDoc.file);
+            const projectData = { version: '1.0', projectName: exportName, originalName: currentDoc.name, pdfBase64: pdfBase64, annotations: pdfAnnotations[currentDocId] || {} };
+            const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(projectData));
+            const link = document.createElement('a'); link.download = `${exportName}.wbproj`; link.href = dataStr; link.click();
+        }
+
+        function toggleDocFullscreen() { const viewer = document.getElementById('doc-viewer'); if (!document.fullscreenElement) viewer.requestFullscreen().catch(err => {}); else if (document.exitFullscreen) document.exitFullscreen(); }
+        function toggleFullScreen() { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(err => {}); else if (document.exitFullscreen) document.exitFullscreen(); }
+
+        document.addEventListener('fullscreenchange', () => {
+            const icon = document.querySelector('#btn-fullscreen i'), docIcon = document.getElementById('pdf-fs-icon');
+            if (document.fullscreenElement) {
+                if(icon) { icon.classList.remove('fa-expand'); icon.classList.add('fa-compress'); }
+                if(docIcon) { docIcon.classList.remove('fa-expand'); docIcon.classList.add('fa-compress'); }
+            } else {
+                if(icon) { icon.classList.remove('fa-compress'); icon.classList.add('fa-expand'); }
+                if(docIcon) { docIcon.classList.remove('fa-compress'); docIcon.classList.add('fa-expand'); }
+            }
+        });
+
+        // --- Boot Application ---
+        initCanvas(); 
+        setTool('pen'); 
+        pages[0].dataURL = canvas.toDataURL();
+        initStickers(); 
+        initCalendar();
+        renderKeyboard();
+    </script>
+
+</body>
+</html>
